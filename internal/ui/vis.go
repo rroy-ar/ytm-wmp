@@ -49,12 +49,25 @@ type visState struct {
 	visTickCountdown int
 	visLastSeq       uint64
 	visLastView      *skinview.View
+	visLastBarRows   [visBars]int8
+	visLastPeakRows  [visBars]int8
+	visRowsInit      bool
 	visFFTCount      uint64
+}
+
+func (g *Game) resetVisRowCache() {
+	for i := range g.visLastBarRows {
+		g.visLastBarRows[i] = -1
+		g.visLastPeakRows[i] = -1
+	}
+	g.visRowsInit = true
 }
 
 func (g *Game) cycleVisMode() {
 	g.visMode = (g.visMode + 1) % visModeCount
 	g.visTickCountdown = 0
+	g.visLastSeq = 0
+	g.resetVisRowCache()
 	g.visDirty = true
 	g.visEpoch++
 	switch g.visMode {
@@ -70,6 +83,7 @@ func (g *Game) cycleVisMode() {
 func (g *Game) stepVisualizer(playing bool) {
 	if g.visImg == nil {
 		g.visImg = ebiten.NewImage(visWidth, visHeight)
+		g.resetVisRowCache()
 		g.visDirty = true
 	}
 	if g.windowMinimized || g.shadeMain {
@@ -80,9 +94,9 @@ func (g *Game) stepVisualizer(playing bool) {
 	} else {
 		g.updateVisualizer(playing)
 		if g.windowFocused {
-			g.visTickCountdown = 2 // ~20 Hz at 60 TPS
+			g.visTickCountdown = 0 // 60 Hz when focused
 		} else {
-			g.visTickCountdown = 5 // ~10 Hz at 60 TPS
+			g.visTickCountdown = 1 // 30 Hz when unfocused
 		}
 	}
 	if g.view != nil && (g.visDirty || g.visLastView != g.view) {
@@ -94,6 +108,9 @@ func (g *Game) stepVisualizer(playing bool) {
 }
 
 func (g *Game) updateVisualizer(playing bool) {
+	if !g.visRowsInit {
+		g.resetVisRowCache()
+	}
 	if g.visMode == visModeOff {
 		if !g.visNonZero {
 			return
@@ -126,77 +143,89 @@ func (g *Game) updateVisualizer(playing bool) {
 	}
 
 	var seq uint64
-	if g.visMode == visModeSpectrum {
-		if ss, ok := g.sink.(visSeqSource); ok && ss != nil {
-			seq = ss.VisSeq()
-			if seq != 0 && seq == g.visLastSeq {
+	if ss, ok := g.sink.(visSeqSource); ok && ss != nil {
+		seq = ss.VisSeq()
+	}
+
+	switch g.visMode {
+	case visModeSpectrum:
+		if seq == 0 || seq != g.visLastSeq {
+			n := vs.ReadVisSamples(g.visSampleBuf[:])
+			if n <= 0 {
 				if g.visNonZero && g.decayVisualizer() {
 					g.visDirty = true
 					g.visEpoch++
 				}
 				return
 			}
+			if seq != 0 {
+				g.visLastSeq = seq
+			}
+			g.visFFTCount++
+			audio.ComputeSpectrum(g.visSampleBuf[:n], g.visRawBars[:])
 		}
-	}
 
-	var samples []float32
-	if n := vs.ReadVisSamples(g.visSampleBuf[:]); n > 0 {
-		samples = g.visSampleBuf[:n]
-	}
-	if len(samples) == 0 {
-		if g.visNonZero && g.decayVisualizer() {
-			g.visDirty = true
-			g.visEpoch++
-		}
-		return
-	}
-
-	switch g.visMode {
-	case visModeSpectrum:
-		if seq != 0 {
-			g.visLastSeq = seq
-		}
-		g.visFFTCount++
-		audio.ComputeSpectrum(samples, g.visRawBars[:])
-		changed := false
+		rowsChanged := false
 		nonZero := false
 		for i := 0; i < visBars; i++ {
-			prevBar := g.visBars[i]
-			prevPeak := g.visPeaks[i]
-
 			target := g.visRawBars[i]
-			decayed := prevBar * 0.68
-			if target > decayed {
-				g.visBars[i] = target
+			prevBar := g.visBars[i]
+			if target > prevBar {
+				g.visBars[i] = prevBar + (target-prevBar)*0.65
 			} else {
-				g.visBars[i] = decayed
+				decayed := prevBar - 0.032
+				if target > decayed {
+					g.visBars[i] = target
+				} else {
+					g.visBars[i] = decayed
+				}
 			}
 			if g.visBars[i] < 0.01 {
 				g.visBars[i] = 0
 			}
-			if g.visBars[i] >= prevPeak {
+			if g.visBars[i] >= g.visPeaks[i] {
 				g.visPeaks[i] = g.visBars[i]
 				g.visPeakVel[i] = 0
 			} else {
-				g.visPeakVel[i] += 0.018
+				g.visPeakVel[i] += 0.0022
 				g.visPeaks[i] -= g.visPeakVel[i]
 				if g.visPeaks[i] < 0 {
 					g.visPeaks[i] = 0
 				}
 			}
-			if g.visBars[i] != prevBar || g.visPeaks[i] != prevPeak {
-				changed = true
-			}
 			if g.visBars[i] > 0 || g.visPeaks[i] > 0 {
 				nonZero = true
 			}
+
+			lit := int8(spectrumLitRows(g.visBars[i]))
+			peakRow := int8(spectrumPeakRow(g.visPeaks[i]))
+			if lit != g.visLastBarRows[i] || peakRow != g.visLastPeakRows[i] {
+				g.visLastBarRows[i] = lit
+				g.visLastPeakRows[i] = peakRow
+				rowsChanged = true
+			}
 		}
 		g.visNonZero = nonZero
-		if changed {
+		if rowsChanged {
 			g.visDirty = true
 			g.visEpoch++
 		}
 	case visModeOscilloscope:
+		if seq != 0 && seq == g.visLastSeq {
+			return
+		}
+		n := vs.ReadVisSamples(g.visSampleBuf[:])
+		if n <= 0 {
+			if g.visNonZero && g.decayVisualizer() {
+				g.visDirty = true
+				g.visEpoch++
+			}
+			return
+		}
+		if seq != 0 {
+			g.visLastSeq = seq
+		}
+		samples := g.visSampleBuf[:n]
 		window := len(samples)
 		if window > visWidth*4 {
 			samples = samples[window-visWidth*4:]
@@ -232,17 +261,21 @@ func (g *Game) updateVisualizer(playing bool) {
 }
 
 func (g *Game) decayVisualizer() bool {
+	if !g.visRowsInit {
+		g.resetVisRowCache()
+	}
 	changed := false
+	rowsChanged := false
 	nonZero := false
 	for i := 0; i < visBars; i++ {
 		prevBar := g.visBars[i]
 		prevPeak := g.visPeaks[i]
-		g.visBars[i] *= 0.68
+		g.visBars[i] -= 0.032
 		if g.visBars[i] < 0.01 {
 			g.visBars[i] = 0
 		}
 		if g.visPeaks[i] > 0 {
-			g.visPeakVel[i] += 0.018
+			g.visPeakVel[i] += 0.0022
 			g.visPeaks[i] -= g.visPeakVel[i]
 			if g.visPeaks[i] < 0 {
 				g.visPeaks[i] = 0
@@ -254,22 +287,62 @@ func (g *Game) decayVisualizer() bool {
 		if g.visBars[i] > 0 || g.visPeaks[i] > 0 {
 			nonZero = true
 		}
+		lit := int8(spectrumLitRows(g.visBars[i]))
+		peakRow := int8(spectrumPeakRow(g.visPeaks[i]))
+		if lit != g.visLastBarRows[i] || peakRow != g.visLastPeakRows[i] {
+			g.visLastBarRows[i] = lit
+			g.visLastPeakRows[i] = peakRow
+			rowsChanged = true
+		}
 	}
+	scopeChanged := false
 	for x := 0; x < visWidth; x++ {
 		prev := g.visScope[x]
-		g.visScope[x] *= 0.65
+		g.visScope[x] *= 0.85
 		if math.Abs(g.visScope[x]) < 0.01 {
 			g.visScope[x] = 0
 		}
 		if g.visScope[x] != prev {
 			changed = true
+			scopeChanged = true
 		}
 		if g.visScope[x] != 0 {
 			nonZero = true
 		}
 	}
 	g.visNonZero = nonZero
+	if g.visMode == visModeSpectrum {
+		return rowsChanged
+	}
+	if g.visMode == visModeOscilloscope {
+		return scopeChanged
+	}
 	return changed
+}
+
+func spectrumLitRows(bar float64) int {
+	lit := int(math.Round(bar * float64(visHeight)))
+	if lit < 0 {
+		return 0
+	}
+	if lit > visHeight {
+		return visHeight
+	}
+	return lit
+}
+
+func spectrumPeakRow(peak float64) int {
+	if peak <= 0.02 {
+		return -1
+	}
+	peakRow := int(math.Round(peak * float64(visHeight-1)))
+	if peakRow >= visHeight {
+		return visHeight - 1
+	}
+	if peakRow < 0 {
+		return 0
+	}
+	return peakRow
 }
 
 func (g *Game) rasterizeVisualizer() {
@@ -290,20 +363,13 @@ func (g *Game) rasterizeVisualizer() {
 		peakCol := colors[23]
 		for i := 0; i < visBars; i++ {
 			bx := i * 4
-			lit := int(math.Round(g.visBars[i] * float64(visHeight)))
-			if lit > visHeight {
-				lit = visHeight
-			}
+			lit := spectrumLitRows(g.visBars[i])
 			for r := 0; r < lit; r++ {
 				y := visHeight - 1 - r
 				c := colors[17-r]
 				g.setVisSpan(bx, bx+3, y, c)
 			}
-			if g.visPeaks[i] > 0.02 {
-				peakRow := int(math.Round(g.visPeaks[i] * float64(visHeight-1)))
-				if peakRow >= visHeight {
-					peakRow = visHeight - 1
-				}
+			if peakRow := spectrumPeakRow(g.visPeaks[i]); peakRow >= 0 {
 				y := visHeight - 1 - peakRow
 				g.setVisSpan(bx, bx+3, y, peakCol)
 			}

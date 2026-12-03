@@ -562,7 +562,11 @@ func (g *Game) Update() error {
 
 	g.updateSearchIME()
 	g.handleKeys()
-	if !g.windowMinimized && !g.shadeMain && g.visTickCountdown == 0 && g.tick > 1 {
+	marqueeDiv := uint64(marqueeStepFrames)
+	if !g.windowFocused {
+		marqueeDiv = marqueeStepFrames * 2
+	}
+	if !g.windowMinimized && !g.shadeMain && g.tick%marqueeDiv == 0 {
 		g.marqueeStep++
 	}
 	g.stepVisualizer(g.snap.State == playback.StatePlaying)
@@ -1734,6 +1738,7 @@ func (g *Game) spriteName(name string) string {
 func (g *Game) invalidatePanelCaches() {
 	g.visDirty = true
 	g.visTickCountdown = 0
+	g.resetVisRowCache()
 	g.plCacheValid = false
 	g.eqCacheValid = false
 	g.browserCacheValid = false

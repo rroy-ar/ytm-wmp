@@ -180,7 +180,13 @@ func TestPhase6BVisualizerTextureIdleAndVisibilitySkip(t *testing.T) {
 		t.Fatalf("visFFTCount = %d, want 1", g.visFFTCount)
 	}
 
-	// Next few updates with same VisSeq and countdown throttle do not re-run FFT.
+	// Next few updates with same VisSeq do not re-run FFT and do not drop bars precipitously.
+	maxBarBeforeHold := 0.0
+	for _, b := range g.visBars {
+		if b > maxBarBeforeHold {
+			maxBarBeforeHold = b
+		}
+	}
 	for i := 0; i < 6; i++ {
 		if err := g.Update(); err != nil {
 			t.Fatalf("Update %d = %v", i, err)
@@ -188,6 +194,15 @@ func TestPhase6BVisualizerTextureIdleAndVisibilitySkip(t *testing.T) {
 	}
 	if g.visFFTCount != 1 {
 		t.Fatalf("visFFTCount with unchanged VisSeq = %d, want 1", g.visFFTCount)
+	}
+	maxBarAfterHold := 0.0
+	for _, b := range g.visBars {
+		if b > maxBarAfterHold {
+			maxBarAfterHold = b
+		}
+	}
+	if maxBarAfterHold < maxBarBeforeHold {
+		t.Fatalf("bars dropped while VisSeq held steady: before=%.3f after=%.3f", maxBarBeforeHold, maxBarAfterHold)
 	}
 
 	// Bumping VisSeq allows next unthrottled step to run FFT.

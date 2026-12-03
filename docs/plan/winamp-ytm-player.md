@@ -8,7 +8,7 @@ remaining optional Phase 6 chunks (`region.txt` masks, 6D, gapless in 6E) and
 Phase 7 (hardening and v0.1 release) remain. This document is the single source
 of truth for architecture, status, and upcoming milestones.
 
-Last updated: 2026-11-21.
+Last updated: 2026-12-02.
 
 ## 1. Where the project is today
 
@@ -104,7 +104,11 @@ Implemented and covered by tests:
   toasts with missing-dependency alerts, in-app Settings panel (`SET`/`F2`),
   and an `F1` debug overlay (FPS/TPS, playback state, queue/pos, volume,
   shuffle/repeat/autoplay, track ID, skin name, missing sprite count, cursor,
-  and hit/sprite rects).
+  and hit/sprite rects), plus CPU/GPU optimizations: `SetScreenClearedEveryFrame(false)`
+  dirty-state skip-draw, single-texture `76x16` visualizer rasterization at
+  20 Hz focused / 10 Hz unfocused (skipped when minimized or shaded), cached TTF
+  text metrics and offscreen Playlist/EQ/Browser panel caches, throttled OS window
+  focus/minimized polling, and zero-alloc `Update()`.
 - `internal/playback` runs the Phase 2 actor (`Controller`), state machine,
   queue (history, shuffle bag, repeat off/one/all, `RemoveIndices`, `MoveTrack`,
   `SortQueue`), request-generation tracking, seek-by-reopen
@@ -114,9 +118,11 @@ Implemented and covered by tests:
   `ErrStaleStream`, `ErrFFmpeg`, `ErrNetwork`, `ErrUnavailable`, `ErrCanceled`).
 - `internal/audio` runs ffmpeg with `f32le`, stereo, 48 kHz PCM (returning
   clean `io.EOF` on pipe teardown), logs `first_pcm_ms`, pipes through
-  `EQReader` (10-band peaking biquad EQ + preamp) and `VisTapReader` (`VisRing`
-  + 1024-pt Hann FFT `ComputeSpectrum`), and exposes `SetVolume`/`Volume`/
-  `Position`/`SetBufferSize`/`SetEQ`/`ReadVisSamples` on `EbitenSink`.
+  `EQReader` (10-band peaking biquad EQ + preamp with flat bypass and compacted
+  active-band processing) and `VisTapReader` (copy-based `VisRing` with sequence
+  tracking + 1024-pt Hann FFT `ComputeSpectrum` with precomputed bit-reversal,
+  twiddle, and log-bin tables), and exposes `SetVolume`/`Volume`/`Position`/
+  `SetBufferSize`/`SetEQ`/`ReadVisSamples`/`VisSeq` on `EbitenSink`.
 - `internal/ytdlp` resolves stream URLs (`yt-dlp -g`) with bounded stdout/stderr
   and caches them for five hours keyed by video ID; a zero-frame stream is
   treated as stale and retried once with a fresh URL.
@@ -1248,19 +1254,22 @@ YTM_LIVE=1 go test ./internal/catalog/ytmusic -run Live
 
 ### Performance budgets
 
-Not yet measured; Phase 1 deliberately avoided per-frame texture creation and
-only formats debug/error text when those overlays are visible.
+Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem`):
 
-- 60 FPS; `Draw` under ~5 ms on a normal machine.
-- Input latency under one frame.
-- Time-to-first-audio under ~2-3 s on a warm cache.
-- No per-frame allocations of images or large slices.
+- `Update()`: ~7.1 µs/tick with `0` allocs/op (`BenchmarkGameUpdate`).
+- `Draw()` (unchanged frame skip): ~2.4 µs (`BenchmarkGameDrawSkipped`); active frame with Main + EQ + 20-track Playlist + Visualizer: ~67 µs (`BenchmarkGameDrawActive`, well under the 5 ms budget).
+- `ComputeSpectrum` (1024-pt FFT): ~15.6 µs (`0` allocs/op); `EQReader.processFrames` (1024 frames): ~17.4 µs (`0` allocs/op); `VisRing.Push`: ~45 ns (`0` allocs/op).
+- Input latency under one frame; time-to-first-audio under ~2-3 s on a warm cache.
 - Memory under a few hundred MB in a normal session.
 
 ## 14. Commit trail and next work
 
 Recent trail as of this update (newest first):
 
+- `c6d2c4c` perf(ui): add dirty-state skip-draw, cached focus/minimized checks, and zero-alloc Update
+- `177dc17` perf(ui): cache TTF text metrics and offscreen Playlist, EQ, and Browser panels
+- `d51b50c` perf(ui): rasterize visualizer to single 76x16 texture and throttle FFT cadence
+- `d3512e0` perf(audio): precompute FFT tables, copy-based VisRing, and compact active EQ bands
 - `a20f85c` ci: add Linux release tarball workflow for version tags
 - `061163a` feat(packaging): add desktop entry, SVG icon, install script, and Makefile
 - `c25bd65` feat(cmd): add -version flag and ldflags version support

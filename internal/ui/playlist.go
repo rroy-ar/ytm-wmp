@@ -21,6 +21,12 @@ import (
 type playlistMenuKind int
 
 const (
+	plDragThresholdPx     = 4
+	plDragAutoScrollTicks = 6
+	plDragFastScrollTicks = 3
+)
+
+const (
 	plMenuNone playlistMenuKind = iota
 	plMenuAdd
 	plMenuRem
@@ -98,25 +104,36 @@ type playlistRenderKey struct {
 	hotMenu         string
 	activeBtn       string
 	scrollDrag      bool
+	dragActive      bool
+	dragTarget      int
 	miniTimeSec     int
 	state           playback.State
 	status          string
 }
 
 type playlistPanel struct {
-	plSelected     map[int]bool
-	plAnchor       int
-	plScroll       int
-	plDoubleClick  doubleClickTracker
-	plMenu         playlistMenuKind
-	plScrollDrag   bool
-	plM3UPath      string
-	plStatus       string
-	plStatusUntil  time.Time
-	lastPLQueueLen int
-	plCacheImg     *ebiten.Image
-	plCacheValid   bool
-	plCacheKey     playlistRenderKey
+	plSelected       map[int]bool
+	plAnchor         int
+	plScroll         int
+	plDoubleClick    doubleClickTracker
+	plMenu           playlistMenuKind
+	plScrollDrag     bool
+	plDragArmed      bool
+	plDragActive     bool
+	plDragCanceled   bool
+	plDragPressRow   int
+	plDragPressY     int
+	plDragTarget     int
+	plDragQueueLen   int
+	plDragScrollTick int
+	plDragIndices    []int
+	plM3UPath        string
+	plStatus         string
+	plStatusUntil    time.Time
+	lastPLQueueLen   int
+	plCacheImg       *ebiten.Image
+	plCacheValid     bool
+	plCacheKey       playlistRenderKey
 }
 
 func (g *Game) ensurePlaylistCache() {
@@ -129,6 +146,8 @@ func (g *Game) ensurePlaylistCache() {
 func (g *Game) initPlaylist() {
 	g.plSelected = make(map[int]bool)
 	g.plAnchor = -1
+	g.plDragPressRow = -1
+	g.plDragTarget = -1
 }
 
 func (g *Game) setPlaylistStatus(msg string) {
@@ -193,7 +212,7 @@ func playlistShadeWidgetsAt(topY int) []Widget {
 	return appendPlaylistShadeWidgets(make([]Widget, 0, 2), topY)
 }
 
-func (g *Game) updatePlaylist(topY, cx, cy int, pressed bool) {
+func (g *Game) updatePlaylist(topY, cx, cy int, pressed, justPressed bool) bool {
 	g.clampPlaylistScroll()
 
 	// Prune out-of-range selection indices when the queue shrinks.
@@ -235,6 +254,257 @@ func (g *Game) updatePlaylist(topY, cx, cy int, pressed bool) {
 			}
 		}
 	}
+
+	return g.updatePlaylistDragAt(topY, cy, pressed, justPressed, isCtrlOrMetaPressed(), isShiftPressed())
+}
+
+func playlistRowIndexForWidget(id string) (int, bool) {
+	for row, rowID := range playlistRowWidgetIDs {
+		if id == rowID {
+			return row, true
+		}
+	}
+	return -1, false
+}
+
+func playlistDropTarget(topY, cy, scroll, qLen int) int {
+	if qLen <= 0 {
+		return 0
+	}
+	relY := cy - (topY + 22)
+	rowSlot := 0
+	if relY > 0 {
+		rowSlot = (relY + PlaylistRowHeight/2) / PlaylistRowHeight
+	}
+	if rowSlot > VisiblePlaylistRows {
+		rowSlot = VisiblePlaylistRows
+	}
+	target := scroll + rowSlot
+	if target < 0 {
+		return 0
+	}
+	if target > qLen {
+		return qLen
+	}
+	return target
+}
+
+func playlistDragResult(indices []int, target, qLen int) (insertAt int, changed bool) {
+	if qLen < 2 || len(indices) == 0 || len(indices) >= qLen {
+		return 0, false
+	}
+	if target < 0 {
+		target = 0
+	} else if target > qLen {
+		target = qLen
+	}
+	beforeTarget := 0
+	for _, idx := range indices {
+		if idx < target {
+			beforeTarget++
+		}
+	}
+	insertAt = target - beforeTarget
+	maxInsert := qLen - len(indices)
+	if insertAt < 0 {
+		insertAt = 0
+	} else if insertAt > maxInsert {
+		insertAt = maxInsert
+	}
+	for i, idx := range indices {
+		if idx != insertAt+i {
+			return insertAt, true
+		}
+	}
+	return insertAt, false
+}
+
+func singleTrackDropTarget(from, target, qLen int) (to int, changed bool) {
+	if qLen < 2 || from < 0 || from >= qLen {
+		return 0, false
+	}
+	if target < 0 {
+		target = 0
+	} else if target > qLen {
+		target = qLen
+	}
+	to = target
+	if from < target {
+		to = target - 1
+	}
+	if to < 0 {
+		to = 0
+	} else if to >= qLen {
+		to = qLen - 1
+	}
+	return to, to != from
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func (g *Game) isPlaylistRowDragged(idx int) bool {
+	for _, dragged := range g.plDragIndices {
+		if dragged == idx {
+			return true
+		}
+	}
+	return false
+}
+
+func (g *Game) clearPlaylistDrag() {
+	g.plDragArmed = false
+	g.plDragActive = false
+	g.plDragPressRow = -1
+	g.plDragPressY = 0
+	g.plDragTarget = -1
+	g.plDragQueueLen = 0
+	g.plDragScrollTick = 0
+	g.plDragIndices = g.plDragIndices[:0]
+}
+
+func (g *Game) cancelPlaylistDrag() bool {
+	if !g.plDragArmed && !g.plDragActive {
+		return false
+	}
+	if g.pointer.Pressed() {
+		g.plDragCanceled = true
+	}
+	g.clearPlaylistDrag()
+	return true
+}
+
+func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld, shiftHeld bool) bool {
+	if !pressed {
+		if g.plDragCanceled {
+			g.plDragCanceled = false
+			g.clearPlaylistDrag()
+			return true
+		}
+		if g.plDragActive {
+			if len(g.snap.Queue) == g.plDragQueueLen && len(g.plDragIndices) > 0 {
+				insertAt, changed := playlistDragResult(g.plDragIndices, g.plDragTarget, len(g.snap.Queue))
+				if changed && g.ctrl != nil {
+					anchorOffset := 0
+					for i, idx := range g.plDragIndices {
+						if idx == g.plDragPressRow {
+							anchorOffset = i
+							break
+						}
+					}
+					if len(g.plDragIndices) == 1 {
+						g.ctrl.Send(playback.MoveTrack{From: g.plDragIndices[0], To: insertAt})
+					} else {
+						moved := append([]int(nil), g.plDragIndices...)
+						g.ctrl.Send(playback.MoveTracks{Indices: moved, Target: g.plDragTarget})
+					}
+					clear(g.plSelected)
+					for i := range g.plDragIndices {
+						g.plSelected[insertAt+i] = true
+					}
+					g.plAnchor = insertAt + anchorOffset
+				}
+			}
+			g.clearPlaylistDrag()
+			return true
+		}
+		if g.plDragArmed {
+			g.clearPlaylistDrag()
+		}
+		return false
+	}
+
+	if g.plScrollDrag || g.plDragCanceled {
+		return false
+	}
+	if !g.windowFocused {
+		if g.plDragArmed || g.plDragActive {
+			g.clearPlaylistDrag()
+		}
+		return false
+	}
+
+	if justPressed && !g.plDragArmed && !g.plDragActive {
+		if g.plMenu == plMenuNone && !ctrlHeld && !shiftHeld && len(g.snap.Queue) > 1 {
+			if row, ok := playlistRowIndexForWidget(g.pointer.Active()); ok {
+				idx := g.plScroll + row
+				if idx >= 0 && idx < len(g.snap.Queue) {
+					g.plDragArmed = true
+					g.plDragPressRow = idx
+					g.plDragPressY = cy
+					g.plDragQueueLen = len(g.snap.Queue)
+					g.plDragTarget = -1
+					g.plDragScrollTick = 0
+				}
+			}
+		}
+		return false
+	}
+
+	if !g.plDragArmed && !g.plDragActive {
+		return false
+	}
+	if len(g.snap.Queue) != g.plDragQueueLen {
+		g.clearPlaylistDrag()
+		return false
+	}
+
+	if !g.plDragActive {
+		if absInt(cy-g.plDragPressY) < plDragThresholdPx {
+			return false
+		}
+		g.plDragActive = true
+		g.plDoubleClick = doubleClickTracker{}
+		g.plDragIndices = g.plDragIndices[:0]
+		if g.plSelected[g.plDragPressRow] {
+			for i := 0; i < len(g.snap.Queue); i++ {
+				if g.plSelected[i] {
+					g.plDragIndices = append(g.plDragIndices, i)
+				}
+			}
+		} else {
+			clear(g.plSelected)
+			g.plSelected[g.plDragPressRow] = true
+			g.plAnchor = g.plDragPressRow
+			g.plDragIndices = append(g.plDragIndices, g.plDragPressRow)
+		}
+	}
+
+	if maxScroll := g.maxPlaylistScroll(); maxScroll > 0 {
+		listTop := topY + 20
+		listBottom := topY + 194
+		switch {
+		case cy < listTop+PlaylistRowHeight/2 && g.plScroll > 0:
+			cadence := plDragAutoScrollTicks
+			if cy < listTop {
+				cadence = plDragFastScrollTicks
+			}
+			g.plDragScrollTick++
+			if g.plDragScrollTick >= cadence {
+				g.plDragScrollTick = 0
+				g.scrollPlaylist(-1)
+			}
+		case cy > listBottom-PlaylistRowHeight/2 && g.plScroll < maxScroll:
+			cadence := plDragAutoScrollTicks
+			if cy > listBottom {
+				cadence = plDragFastScrollTicks
+			}
+			g.plDragScrollTick++
+			if g.plDragScrollTick >= cadence {
+				g.plDragScrollTick = 0
+				g.scrollPlaylist(1)
+			}
+		default:
+			g.plDragScrollTick = 0
+		}
+	}
+
+	g.plDragTarget = playlistDropTarget(topY, cy, g.plScroll, len(g.snap.Queue))
+	return false
 }
 
 func (g *Game) handlePlaylistKeys() {
@@ -249,8 +519,13 @@ func (g *Game) handlePlaylistKeys() {
 		g.selectAllPlaylistTracks()
 		return
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) && g.plMenu != plMenuNone {
-		g.plMenu = plMenuNone
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		if g.cancelPlaylistDrag() {
+			return
+		}
+		if g.plMenu != plMenuNone {
+			g.plMenu = plMenuNone
+		}
 	}
 }
 
@@ -613,6 +888,11 @@ func (g *Game) computePlaylistRenderKey(focused bool, now time.Time) (playlistRe
 		miniTimeSec = int(g.snap.Position.Round(time.Second).Seconds())
 	}
 
+	dragTarget := -1
+	if g.plDragActive {
+		dragTarget = g.plDragTarget
+	}
+
 	key := playlistRenderKey{
 		view:            g.view,
 		focused:         focused,
@@ -626,6 +906,8 @@ func (g *Game) computePlaylistRenderKey(focused bool, now time.Time) (playlistRe
 		hotMenu:         hotMenu,
 		activeBtn:       activeBtn,
 		scrollDrag:      g.plScrollDrag,
+		dragActive:      g.plDragActive,
+		dragTarget:      dragTarget,
 		miniTimeSec:     miniTimeSec,
 		state:           g.snap.State,
 		status:          status,
@@ -721,6 +1003,9 @@ func (g *Game) drawPlaylistContent(screen *ebiten.Image, topY int, focused bool,
 		if g.plSelected[idx] {
 			vector.DrawFilledRect(screen, 13, float32(ry), 241, float32(PlaylistRowHeight), style.SelectedBG, false)
 		}
+		if g.plDragActive && g.isPlaylistRowDragged(idx) {
+			vector.StrokeRect(screen, 13.5, float32(ry)+0.5, 240, float32(PlaylistRowHeight-1), 1, style.Current, false)
+		}
 		fg := style.Normal
 		if idx == g.snap.Index {
 			fg = style.Current
@@ -745,6 +1030,23 @@ func (g *Game) drawPlaylistContent(screen *ebiten.Image, topY int, focused bool,
 		if g.textFace != nil {
 			line = g.ttfCache.ellipsize(g.textFace, line, titleMaxW)
 			drawTTFText(screen, g.textFace, line, 15, ry+1, fg)
+		}
+	}
+
+	if g.plDragActive {
+		if _, changed := playlistDragResult(g.plDragIndices, g.plDragTarget, len(g.snap.Queue)); changed {
+			slotRow := g.plDragTarget - g.plScroll
+			if slotRow >= 0 && slotRow <= VisiblePlaylistRows {
+				lineY := midTop + 2 + slotRow*PlaylistRowHeight
+				if lineY < midTop+1 {
+					lineY = midTop + 1
+				} else if lineY > midTop+midH-2 {
+					lineY = midTop + midH - 2
+				}
+				vector.DrawFilledRect(screen, 13, float32(lineY-1), 241, 2, style.Current, false)
+				vector.DrawFilledRect(screen, 13, float32(lineY-2), 2, 4, style.Current, false)
+				vector.DrawFilledRect(screen, 252, float32(lineY-2), 2, 4, style.Current, false)
+			}
 		}
 	}
 

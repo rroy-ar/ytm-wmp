@@ -1,0 +1,336 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/hajimehoshi/ebiten/v2"
+
+	"github.com/rroy-ar/ytm-wmp/internal/model"
+	"github.com/rroy-ar/ytm-wmp/internal/playback"
+	"github.com/rroy-ar/ytm-wmp/internal/skin"
+)
+
+func makeDragTestTracks(n int) []model.Track {
+	tracks := make([]model.Track, n)
+	for i := range tracks {
+		tracks[i] = model.Track{
+			ID:       fmt.Sprintf("track-%02d", i),
+			Artist:   "Artist",
+			Title:    fmt.Sprintf("Song %02d", i),
+			Duration: time.Duration(120+i) * time.Second,
+		}
+	}
+	return tracks
+}
+
+func newPlaylistDragGame(t *testing.T, n int, withSkin bool) (*Game, *fakeController) {
+	t.Helper()
+	var s *skin.Skin
+	if withSkin {
+		var err error
+		s, err = skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
+		if err != nil {
+			t.Fatalf("Open(dev skin) = %v", err)
+		}
+	}
+	ctrl := newFakeController()
+	ctrl.setSnapshot(playback.Snapshot{
+		State: playback.StateIdle,
+		Queue: makeDragTestTracks(n),
+		Index: 0,
+	})
+	g := NewGame(context.Background(), s, ctrl, &fakeAudioLifecycle{})
+	t.Cleanup(g.Close)
+	if err := g.Update(); err != nil {
+		t.Fatalf("Update = %v", err)
+	}
+	return g, ctrl
+}
+
+func playlistRowPoint(topY, row, offsetY int) (int, int) {
+	return 60, topY + 20 + row*PlaylistRowHeight + offsetY
+}
+
+func stepPlaylistDragInput(g *Game, topY, cx, cy int, pressed bool) (clicked string, suppress bool) {
+	justPressed := pressed && !g.pointer.Pressed()
+	clicked = g.pointer.Update(cx, cy, pressed, g.activeWidgets())
+	suppress = g.updatePlaylist(topY, cx, cy, pressed, justPressed)
+	return clicked, suppress
+}
+
+func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
+	g, ctrl := newPlaylistDragGame(t, 5, false)
+	topY := g.plTop()
+
+	// Drag row 1 down past row 3 -> MoveTrack{From: 1, To: 3}.
+	x, yStart := playlistRowPoint(topY, 1, 6)
+	_, suppress := stepPlaylistDragInput(g, topY, x, yStart, true)
+	if suppress {
+		t.Fatal("press unexpectedly suppressed click")
+	}
+	if !g.plDragArmed || g.plDragActive {
+		t.Fatalf("after press: armed=%v active=%v, want true, false", g.plDragArmed, g.plDragActive)
+	}
+
+	// Move past threshold to bottom edge of row 3 (slot 4 -> To=3).
+	_, yEnd := playlistRowPoint(topY, 3, 10)
+	stepPlaylistDragInput(g, topY, x, yEnd, true)
+	if !g.plDragActive || g.plDragTarget != 4 {
+		t.Fatalf("during drag: active=%v target=%d, want true, 4", g.plDragActive, g.plDragTarget)
+	}
+
+	clicked, suppress := stepPlaylistDragInput(g, topY, x, yEnd, false)
+	if !suppress {
+		t.Fatal("release after drag should suppress click")
+	}
+	_ = clicked
+
+	cmds := ctrl.sentCommands()
+	if len(cmds) != 1 {
+		t.Fatalf("cmds = %#v, want 1", cmds)
+	}
+	mv, ok := cmds[0].(playback.MoveTrack)
+	if !ok || mv.From != 1 || mv.To != 3 {
+		t.Fatalf("cmd = %#v, want MoveTrack{From: 1, To: 3}", cmds[0])
+	}
+	if !g.plSelected[3] || len(g.plSelected) != 1 || g.plAnchor != 3 {
+		t.Fatalf("selection after drop = %v anchor=%d, want {3} anchor=3", g.plSelected, g.plAnchor)
+	}
+
+	// Drag row 3 up above row 0 -> MoveTrack{From: 3, To: 0}.
+	_, yStartUp := playlistRowPoint(topY, 3, 6)
+	stepPlaylistDragInput(g, topY, x, yStartUp, true)
+	_, yEndUp := playlistRowPoint(topY, 0, 2)
+	stepPlaylistDragInput(g, topY, x, yEndUp, true)
+	if g.plDragTarget != 0 {
+		t.Fatalf("upward drag target = %d, want 0", g.plDragTarget)
+	}
+	_, suppress = stepPlaylistDragInput(g, topY, x, yEndUp, false)
+	if !suppress {
+		t.Fatal("release after upward drag should suppress click")
+	}
+
+	cmds = ctrl.sentCommands()
+	if len(cmds) != 2 {
+		t.Fatalf("cmds = %#v, want 2", cmds)
+	}
+	mv2, ok := cmds[1].(playback.MoveTrack)
+	if !ok || mv2.From != 3 || mv2.To != 0 {
+		t.Fatalf("cmd[1] = %#v, want MoveTrack{From: 3, To: 0}", cmds[1])
+	}
+}
+
+func TestPlaylistDragMultiSelectAndUnselectedRow(t *testing.T) {
+	g, ctrl := newPlaylistDragGame(t, 6, false)
+	topY := g.plTop()
+
+	// Pre-select non-contiguous rows {1, 3}.
+	g.plSelected[1] = true
+	g.plSelected[3] = true
+	g.plAnchor = 1
+
+	// Drag row 3 down to bottom of row 5 (slot 6).
+	x, yStart := playlistRowPoint(topY, 3, 6)
+	stepPlaylistDragInput(g, topY, x, yStart, true)
+	_, yEnd := playlistRowPoint(topY, 5, 10)
+	stepPlaylistDragInput(g, topY, x, yEnd, true)
+	_, suppress := stepPlaylistDragInput(g, topY, x, yEnd, false)
+	if !suppress {
+		t.Fatal("expected click suppression after multi-track drag")
+	}
+
+	cmds := ctrl.sentCommands()
+	if len(cmds) != 1 {
+		t.Fatalf("cmds = %#v, want 1", cmds)
+	}
+	mvs, ok := cmds[0].(playback.MoveTracks)
+	if !ok || !reflect.DeepEqual(mvs.Indices, []int{1, 3}) || mvs.Target != 6 {
+		t.Fatalf("cmd = %#v, want MoveTracks{Indices:[1 3], Target:6}", cmds[0])
+	}
+	// Contiguous block [4, 5], grabbed row was second element (offset 1) -> anchor=5.
+	if !g.plSelected[4] || !g.plSelected[5] || len(g.plSelected) != 2 || g.plAnchor != 5 {
+		t.Fatalf("selection after multi-drop = %v anchor=%d, want {4,5} anchor=5", g.plSelected, g.plAnchor)
+	}
+
+	// Dragging an unselected row (0) replaces selection with just {0} and sends MoveTrack.
+	_, yUnselected := playlistRowPoint(topY, 0, 6)
+	stepPlaylistDragInput(g, topY, x, yUnselected, true)
+	_, yDest := playlistRowPoint(topY, 2, 10)
+	stepPlaylistDragInput(g, topY, x, yDest, true)
+	stepPlaylistDragInput(g, topY, x, yDest, false)
+
+	cmds = ctrl.sentCommands()
+	if len(cmds) != 2 {
+		t.Fatalf("cmds = %#v, want 2", cmds)
+	}
+	mv, ok := cmds[1].(playback.MoveTrack)
+	if !ok || mv.From != 0 || mv.To != 2 {
+		t.Fatalf("cmd[1] = %#v, want MoveTrack{From:0, To:2}", cmds[1])
+	}
+	if !g.plSelected[2] || len(g.plSelected) != 1 {
+		t.Fatalf("selection after dragging unselected row = %v, want {2}", g.plSelected)
+	}
+}
+
+func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
+	g, ctrl := newPlaylistDragGame(t, 5, false)
+	topY := g.plTop()
+	x, yRow1 := playlistRowPoint(topY, 1, 6)
+
+	// 1. Sub-threshold jitter (< 4px) does not activate drag or suppress click.
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	stepPlaylistDragInput(g, topY, x, yRow1+2, true)
+	if g.plDragActive {
+		t.Fatal("sub-threshold move should not activate drag")
+	}
+	clicked, suppress := stepPlaylistDragInput(g, topY, x, yRow1+2, false)
+	if suppress || clicked != playlistRowWidgetIDs[1] {
+		t.Fatalf("sub-threshold release = clicked:%q suppress:%v, want %q, false", clicked, suppress, playlistRowWidgetIDs[1])
+	}
+
+	// 2. Dragging onto same row's no-op slot suppresses click and emits no command.
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	stepPlaylistDragInput(g, topY, x, yRow1+5, true) // still slot 1 or 2 (no-op for row 1)
+	if !g.plDragActive {
+		t.Fatal("expected drag active after >4px move")
+	}
+	_, suppress = stepPlaylistDragInput(g, topY, x, yRow1+5, false)
+	if !suppress {
+		t.Fatal("no-op drag release should still suppress click")
+	}
+	if len(ctrl.sentCommands()) != 0 {
+		t.Fatalf("no-op drop sent commands: %#v", ctrl.sentCommands())
+	}
+
+	// 3. Ctrl or Shift held, or popup menu open -> does not arm drag.
+	g.pointer.Update(x, yRow1, true, g.activeWidgets())
+	g.updatePlaylistDragAt(topY, yRow1, true, true, true, false)
+	if g.plDragArmed {
+		t.Fatal("Ctrl-held press should not arm drag")
+	}
+	g.pointer.Update(x, yRow1, false, g.activeWidgets())
+	g.updatePlaylistDragAt(topY, yRow1, false, false, false, false)
+
+	g.pointer.Update(x, yRow1, true, g.activeWidgets())
+	g.updatePlaylistDragAt(topY, yRow1, true, true, false, true)
+	if g.plDragArmed {
+		t.Fatal("Shift-held press should not arm drag")
+	}
+	g.pointer.Update(x, yRow1, false, g.activeWidgets())
+	g.updatePlaylistDragAt(topY, yRow1, false, false, false, false)
+
+	g.plMenu = plMenuAdd
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	if g.plDragArmed {
+		t.Fatal("press while popup menu open should not arm drag")
+	}
+	stepPlaylistDragInput(g, topY, x, yRow1, false)
+	g.plMenu = plMenuNone
+
+	// 4. Escape cancel while dragging suppresses click on subsequent release and sends nothing.
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	_, yRow3 := playlistRowPoint(topY, 3, 10)
+	stepPlaylistDragInput(g, topY, x, yRow3, true)
+	if !g.plDragActive {
+		t.Fatal("expected active drag before Escape")
+	}
+	if !g.cancelPlaylistDrag() {
+		t.Fatal("cancelPlaylistDrag = false, want true")
+	}
+	if g.plDragActive || !g.plDragCanceled {
+		t.Fatalf("after cancel: active=%v canceled=%v", g.plDragActive, g.plDragCanceled)
+	}
+	_, suppress = stepPlaylistDragInput(g, topY, x, yRow3, false)
+	if !suppress {
+		t.Fatal("release after Escape cancel must suppress click")
+	}
+	if len(ctrl.sentCommands()) != 0 {
+		t.Fatalf("canceled drag sent commands: %#v", ctrl.sentCommands())
+	}
+
+	// 5. Window focus loss or external queue length change cancels active drag.
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	stepPlaylistDragInput(g, topY, x, yRow3, true)
+	g.windowFocused = false
+	stepPlaylistDragInput(g, topY, x, yRow3, true)
+	if g.plDragActive || g.plDragArmed {
+		t.Fatal("focus loss should cancel drag")
+	}
+	stepPlaylistDragInput(g, topY, x, yRow3, false)
+	g.windowFocused = true
+
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	stepPlaylistDragInput(g, topY, x, yRow3, true)
+	ctrl.setSnapshot(playback.Snapshot{Queue: makeDragTestTracks(3), Index: 0})
+	if err := g.Update(); err != nil {
+		t.Fatalf("Update = %v", err)
+	}
+	if g.plDragActive || g.plDragArmed {
+		t.Fatal("external queue resize should cancel drag")
+	}
+}
+
+func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
+	g, ctrl := newPlaylistDragGame(t, 20, true)
+	topY := g.plTop()
+	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
+	g.Draw(screen)
+	initialKey := g.plCacheKey
+
+	// Start dragging row 2 down past the bottom edge to trigger auto-scroll.
+	x, yRow2 := playlistRowPoint(topY, 2, 6)
+	stepPlaylistDragInput(g, topY, x, yRow2, true)
+	yBelow := topY + 196
+	for i := 0; i < plDragFastScrollTicks; i++ {
+		stepPlaylistDragInput(g, topY, x, yBelow, true)
+	}
+	if g.plScroll != 1 {
+		t.Fatalf("plScroll after bottom-edge drag = %d, want 1", g.plScroll)
+	}
+	if g.plDragTarget != 14 {
+		t.Fatalf("plDragTarget after scroll = %d, want 14", g.plDragTarget)
+	}
+
+	// Drawing while dragging updates playlistRenderKey and renders cleanly.
+	g.Draw(screen)
+	if !g.plCacheKey.dragActive || g.plCacheKey == initialKey {
+		t.Fatalf("playlistRenderKey did not reflect active drag: %+v", g.plCacheKey)
+	}
+
+	// Drag past top edge to scroll back up to 0.
+	yAbove := topY + 18
+	for i := 0; i < plDragFastScrollTicks; i++ {
+		stepPlaylistDragInput(g, topY, x, yAbove, true)
+	}
+	if g.plScroll != 0 {
+		t.Fatalf("plScroll after top-edge drag = %d, want 0", g.plScroll)
+	}
+	if g.plDragTarget != 0 {
+		t.Fatalf("plDragTarget at top edge = %d, want 0", g.plDragTarget)
+	}
+
+	// Release at top -> MoveTrack{From: 2, To: 0} and cache stabilizes.
+	stepPlaylistDragInput(g, topY, x, yAbove, false)
+	cmds := ctrl.sentCommands()
+	if len(cmds) != 1 {
+		t.Fatalf("cmds = %#v, want 1", cmds)
+	}
+	if mv, ok := cmds[0].(playback.MoveTrack); !ok || mv.From != 2 || mv.To != 0 {
+		t.Fatalf("cmd = %#v, want MoveTrack{From:2, To:0}", cmds[0])
+	}
+
+	g.Draw(screen)
+	if g.plCacheKey.dragActive || g.plCacheKey.dragTarget != -1 {
+		t.Fatalf("playlistRenderKey still shows drag after release: %+v", g.plCacheKey)
+	}
+	drawsBefore := g.drawCount
+	g.Draw(screen)
+	if g.drawCount != drawsBefore {
+		t.Fatalf("expected skip-draw after drag release, drawCount %d -> %d", drawsBefore, g.drawCount)
+	}
+}

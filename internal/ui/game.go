@@ -492,11 +492,12 @@ func (g *Game) Update() error {
 	cursorX, cursorY := ebiten.CursorPosition()
 	mousePressed := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
 	wasMousePressed := g.pointer.Pressed()
-	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || (mousePressed && !wasMousePressed)) {
+	justPressed := mousePressed && !wasMousePressed
+	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || justPressed) {
 		g.windowFocused, g.windowMinimized = g.windowStatePoller()
 	}
 	dy := g.browserDeltaY()
-	if mousePressed && !wasMousePressed {
+	if justPressed {
 		pt := image.Pt(cursorX, cursorY)
 		g.updatePanelFocus(pt)
 		g.handleTitlebarDoubleClick(pt, now)
@@ -533,16 +534,22 @@ func (g *Game) Update() error {
 			g.updateEQDrag(g.eqTop(), cursorY, mousePressed)
 		}
 	}
+	suppressClick := false
 	if !g.hidePL && !g.shadePL {
 		if g.browserMode {
+			g.clearPlaylistDrag()
+			g.plDragCanceled = false
 			g.ensureBrowserCache()
 		} else {
 			g.ensurePlaylistCache()
-			g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed)
+			suppressClick = g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed, justPressed)
 		}
+	} else {
+		g.clearPlaylistDrag()
+		g.plDragCanceled = false
 	}
 
-	if clicked != "" {
+	if clicked != "" && !suppressClick {
 		g.onClick(clicked)
 	} else if !mousePressed && wasMousePressed && g.plMenu != plMenuNone {
 		g.plMenu = plMenuNone

@@ -15,6 +15,7 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
+	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
 )
 
 type playlistMenuKind int
@@ -84,6 +85,24 @@ var playlistMenus = map[playlistMenuKind]struct {
 	},
 }
 
+type playlistRenderKey struct {
+	view            *skinview.View
+	focused         bool
+	scroll          int
+	queueIdx        int
+	queueLen        int
+	visibleRowsHash uint64
+	selCount        int
+	selHash         uint64
+	menu            playlistMenuKind
+	hotMenu         string
+	activeBtn       string
+	scrollDrag      bool
+	miniTimeSec     int
+	state           playback.State
+	status          string
+}
+
 type playlistPanel struct {
 	plSelected    map[int]bool
 	plAnchor      int
@@ -94,6 +113,16 @@ type playlistPanel struct {
 	plM3UPath     string
 	plStatus      string
 	plStatusUntil time.Time
+	plCacheImg    *ebiten.Image
+	plCacheValid  bool
+	plCacheKey    playlistRenderKey
+}
+
+func (g *Game) ensurePlaylistCache() {
+	if g.plCacheImg == nil {
+		g.plCacheImg = ebiten.NewImage(WindowWidth, PlaylistHeight)
+		g.plCacheValid = false
+	}
 }
 
 func (g *Game) initPlaylist() {
@@ -525,12 +554,101 @@ func (g *Game) importM3UFromClipboard() {
 	}
 }
 
+func (g *Game) computePlaylistRenderKey(focused bool, now time.Time) (playlistRenderKey, string, string) {
+	status := ""
+	if g.plStatus != "" && now.Before(g.plStatusUntil) {
+		status = g.plStatus
+	}
+	summary, totalDur := g.playlistSummary()
+
+	rh := fnvOffset64
+	rh = hashUint64(rh, uint64(totalDur))
+	sh := fnvOffset64
+	for row := 0; row < VisiblePlaylistRows; row++ {
+		idx := g.plScroll + row
+		if idx >= len(g.snap.Queue) {
+			break
+		}
+		tr := g.snap.Queue[idx]
+		rh = hashStr(rh, tr.ID)
+		rh = hashStr(rh, tr.Title)
+		rh = hashStr(rh, tr.Artist)
+		rh = hashUint64(rh, uint64(tr.Duration))
+		if g.plSelected[idx] {
+			sh = hashInt(sh, idx)
+		}
+	}
+
+	activeBtn := ""
+	if g.pointer.Pressed() {
+		switch g.pointer.Active() {
+		case WidgetPlaylistShade, WidgetPlaylistClose, WidgetPlaylistScrollbar:
+			activeBtn = g.pointer.Active()
+		}
+	}
+
+	hotMenu := ""
+	if g.plMenu != plMenuNone {
+		if h := g.pointer.Hot(); strings.HasPrefix(h, "playlist.menu.") {
+			hotMenu = h
+		} else if a := g.pointer.Active(); strings.HasPrefix(a, "playlist.menu.") {
+			hotMenu = a
+		}
+	}
+
+	miniTimeSec := -1
+	if g.snap.State != playback.StateIdle {
+		miniTimeSec = int(g.snap.Position.Round(time.Second).Seconds())
+	}
+
+	key := playlistRenderKey{
+		view:            g.view,
+		focused:         focused,
+		scroll:          g.plScroll,
+		queueIdx:        g.snap.Index,
+		queueLen:        len(g.snap.Queue),
+		visibleRowsHash: rh,
+		selCount:        len(g.plSelected),
+		selHash:         sh,
+		menu:            g.plMenu,
+		hotMenu:         hotMenu,
+		activeBtn:       activeBtn,
+		scrollDrag:      g.plScrollDrag,
+		miniTimeSec:     miniTimeSec,
+		state:           g.snap.State,
+		status:          status,
+	}
+	if status != "" {
+		summary = status
+	}
+	return key, summary, status
+}
+
 func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
-	style := g.view.PlaylistStyle()
 	focused := g.focusedPanel == panelPlaylist && ebiten.IsFocused()
+	key, summary, _ := g.computePlaylistRenderKey(focused, time.Now())
+
+	if g.plCacheImg == nil {
+		g.drawPlaylistContent(screen, topY, focused, summary)
+		return
+	}
+	if !g.plCacheValid || key != g.plCacheKey {
+		g.plCacheImg.Clear()
+		g.drawPlaylistContent(g.plCacheImg, 0, focused, summary)
+		g.plCacheKey = key
+		g.plCacheValid = true
+	}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterNearest
+	op.GeoM.Translate(0, float64(topY))
+	screen.DrawImage(g.plCacheImg, &op)
+}
+
+func (g *Game) drawPlaylistContent(screen *ebiten.Image, topY int, focused bool, summary string) {
+	style := g.view.PlaylistStyle()
 
 	// 1. Top titlebar (275x20).
 	topLeft := skin.PlaylistTopLeftCorner
@@ -602,7 +720,7 @@ func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 		}
 		titleMaxW := float64(236)
 		if durStr != "" {
-			durW := measureTTFWidth(g.textFace, durStr)
+			durW := g.ttfCache.measure(g.textFace, durStr)
 			titleMaxW = float64(236 - durW - 6)
 			drawTTFText(screen, g.textFace, durStr, 253-durW, ry+1, fg)
 		}
@@ -613,7 +731,7 @@ func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 		}
 		line := fmt.Sprintf("%d. %s", idx+1, label)
 		if g.textFace != nil {
-			line = ellipsizeTTF(g.textFace, line, titleMaxW)
+			line = g.ttfCache.ellipsize(g.textFace, line, titleMaxW)
 			drawTTFText(screen, g.textFace, line, 15, ry+1, fg)
 		}
 	}
@@ -624,10 +742,6 @@ func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 	g.drawSprite(screen, skin.PlaylistBottomRightCorner, image.Pt(125, botY))
 
 	// Running time / status inside bottom-right LCD area.
-	summary := g.playlistSummaryText()
-	if g.plStatus != "" && time.Now().Before(g.plStatusUntil) {
-		summary = g.plStatus
-	}
 	drawTTFText(screen, g.textFace, summary, 134, botY+10, style.Normal)
 
 	miniTime := formatClock(g.snap.Position)
@@ -680,12 +794,13 @@ func (g *Game) drawSpriteClippedY(dst *ebiten.Image, name string, at image.Point
 		}
 		img = clipped
 	}
-	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(float64(at.X), float64(at.Y))
-	dst.DrawImage(img, op)
+	dst.DrawImage(img, &op)
 }
 
-func (g *Game) playlistSummaryText() string {
+func (g *Game) playlistSummary() (string, time.Duration) {
 	var total time.Duration
 	for _, tr := range g.snap.Queue {
 		if tr.Duration > 0 {
@@ -693,9 +808,14 @@ func (g *Game) playlistSummaryText() string {
 		}
 	}
 	if total > 0 {
-		return fmt.Sprintf("%d TRK %s", len(g.snap.Queue), formatClock(total))
+		return fmt.Sprintf("%d TRK %s", len(g.snap.Queue), formatClock(total)), total
 	}
-	return fmt.Sprintf("%d TRACKS", len(g.snap.Queue))
+	return fmt.Sprintf("%d TRACKS", len(g.snap.Queue)), 0
+}
+
+func (g *Game) playlistSummaryText() string {
+	s, _ := g.playlistSummary()
+	return s
 }
 
 func (g *Game) drawPlaylistShade(screen *ebiten.Image, topY int) {
@@ -729,11 +849,11 @@ func (g *Game) drawPlaylistShade(screen *ebiten.Image, topY int) {
 		fg = style.Current
 	}
 	if g.textFace != nil {
-		text := ellipsizeTTF(g.textFace, label, 174)
+		text := g.ttfCache.ellipsize(g.textFace, label, 174)
 		drawTTFText(screen, g.textFace, text, 6, topY+2, fg)
 		if g.snap.Track.Duration > 0 {
 			dur := formatClock(g.snap.Track.Duration)
-			durW := measureTTFWidth(g.textFace, dur)
+			durW := g.ttfCache.measure(g.textFace, dur)
 			drawTTFText(screen, g.textFace, dur, 222-durW, topY+2, style.Normal)
 		}
 	}

@@ -396,8 +396,7 @@ func (g *Game) resetToDevSkin() {
 	g.skinPath = usedPath
 	g.skinName = usedName
 	g.view = skinview.New(loaded)
-	g.visDirty = true
-	g.visTickCountdown = 0
+	g.invalidatePanelCaches()
 	g.clearError()
 	g.markConfigDirty()
 	g.setTransientStatus("SKIN: " + strings.ToUpper(g.skinName))

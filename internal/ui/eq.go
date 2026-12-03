@@ -16,6 +16,7 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
+	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
 )
 
 type eqSink interface {
@@ -47,6 +48,17 @@ type eqStateDisk struct {
 	Bands   [10]float64 `json:"bands"`
 }
 
+type eqRenderKey struct {
+	view          *skinview.View
+	focused       bool
+	eqOn          bool
+	eqAuto        bool
+	eqPreamp      float64
+	eqBands       [10]float64
+	eqDragBand    int
+	pressedWidget string
+}
+
 type eqPanel struct {
 	eqOn        bool
 	eqAuto      bool
@@ -54,11 +66,21 @@ type eqPanel struct {
 	eqBands     [10]float64
 	eqPresetIdx int
 
-	eqPath      string
-	eqDirty     bool
-	eqSaveAt    time.Time
-	eqDragBand  int // -1 none, 0..9 band, 10 preamp
-	eqShadeDrag string
+	eqPath       string
+	eqDirty      bool
+	eqSaveAt     time.Time
+	eqDragBand   int // -1 none, 0..9 band, 10 preamp
+	eqShadeDrag  string
+	eqCacheImg   *ebiten.Image
+	eqCacheValid bool
+	eqCacheKey   eqRenderKey
+}
+
+func (g *Game) ensureEQCache() {
+	if g.eqCacheImg == nil {
+		g.eqCacheImg = ebiten.NewImage(WindowWidth, EQWindowHeight)
+		g.eqCacheValid = false
+	}
 }
 
 func (g *Game) initEQ() {
@@ -319,14 +341,53 @@ func (g *Game) onEQClick(id string) bool {
 	return false
 }
 
+func (g *Game) computeEQRenderKey(focused bool) eqRenderKey {
+	pressedWidget := ""
+	if g.pointer.Pressed() {
+		switch g.pointer.Active() {
+		case WidgetEQShade, WidgetEQClose, WidgetEQOn, WidgetEQAuto, WidgetEQPresets:
+			pressedWidget = g.pointer.Active()
+		}
+	}
+	return eqRenderKey{
+		view:          g.view,
+		focused:       focused,
+		eqOn:          g.eqOn,
+		eqAuto:        g.eqAuto,
+		eqPreamp:      g.eqPreamp,
+		eqBands:       g.eqBands,
+		eqDragBand:    g.eqDragBand,
+		pressedWidget: pressedWidget,
+	}
+}
+
 func (g *Game) drawEQ(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
+	focused := g.focusedPanel == panelEQ && ebiten.IsFocused()
+	if g.eqCacheImg == nil {
+		g.drawEQContent(screen, topY, focused)
+		return
+	}
+	key := g.computeEQRenderKey(focused)
+	if !g.eqCacheValid || key != g.eqCacheKey {
+		g.eqCacheImg.Clear()
+		g.drawEQContent(g.eqCacheImg, 0, focused)
+		g.eqCacheKey = key
+		g.eqCacheValid = true
+	}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterNearest
+	op.GeoM.Translate(0, float64(topY))
+	screen.DrawImage(g.eqCacheImg, &op)
+}
+
+func (g *Game) drawEQContent(screen *ebiten.Image, topY int, focused bool) {
 	g.drawSprite(screen, skin.EQWindowBackground, image.Pt(0, topY))
 
 	titleSprite := skin.EQTitleBar
-	if g.focusedPanel == panelEQ && ebiten.IsFocused() {
+	if focused {
 		titleSprite = skin.EQTitleBarSelected
 	}
 	g.drawSprite(screen, titleSprite, image.Pt(0, topY))
@@ -372,9 +433,10 @@ func (g *Game) drawEQ(screen *ebiten.Image, topY int) {
 }
 
 func (g *Game) drawEQSlider(screen *ebiten.Image, x, y int, val float64, active bool) {
-	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(float64(x), float64(y))
-	screen.DrawImage(g.view.EQFrame(val), op)
+	screen.DrawImage(g.view.EQFrame(val), &op)
 
 	thumbSprite := skin.EQSliderThumb
 	if active {

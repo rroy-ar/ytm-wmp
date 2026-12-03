@@ -105,10 +105,84 @@ func drawTTFText(dst *ebiten.Image, face text.Face, s string, x, y int, col colo
 	if face == nil || s == "" {
 		return
 	}
-	op := &text.DrawOptions{}
+	var op text.DrawOptions
 	op.GeoM.Translate(float64(x), float64(y))
 	op.ColorScale.ScaleWithColor(col)
-	text.Draw(dst, s, face, op)
+	text.Draw(dst, s, face, &op)
+}
+
+const maxTTFCacheEntries = 512
+
+type ellipKey struct {
+	s    string
+	maxW int
+}
+
+type ttfCache struct {
+	widths map[string]int
+	ellip  map[ellipKey]string
+}
+
+func (c *ttfCache) measure(face text.Face, s string) int {
+	if face == nil || s == "" {
+		return measureTTFWidth(face, s)
+	}
+	if w, ok := c.widths[s]; ok {
+		return w
+	}
+	w := measureTTFWidth(face, s)
+	if c.widths == nil {
+		c.widths = make(map[string]int, 64)
+	} else if len(c.widths) >= maxTTFCacheEntries {
+		clear(c.widths)
+	}
+	c.widths[s] = w
+	return w
+}
+
+func (c *ttfCache) ellipsize(face text.Face, s string, maxWidth float64) string {
+	if face == nil || s == "" || maxWidth <= 0 {
+		return ""
+	}
+	key := ellipKey{s: s, maxW: int(math.Floor(maxWidth))}
+	if out, ok := c.ellip[key]; ok {
+		return out
+	}
+	out := ellipsizeTTF(face, s, maxWidth)
+	if c.ellip == nil {
+		c.ellip = make(map[ellipKey]string, 64)
+	} else if len(c.ellip) >= maxTTFCacheEntries {
+		clear(c.ellip)
+	}
+	c.ellip[key] = out
+	return out
+}
+
+const (
+	fnvOffset64 uint64 = 14695981039346656037
+	fnvPrime64  uint64 = 1099511628211
+)
+
+func hashUint64(h, v uint64) uint64 {
+	for i := 0; i < 8; i++ {
+		h ^= v & 0xff
+		h *= fnvPrime64
+		v >>= 8
+	}
+	return h
+}
+
+func hashInt(h uint64, v int) uint64 {
+	return hashUint64(h, uint64(v))
+}
+
+func hashStr(h uint64, s string) uint64 {
+	h = hashInt(h, len(s))
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= fnvPrime64
+	}
+	return h
 }
 
 func measureTTFWidth(face text.Face, s string) int {
@@ -169,9 +243,10 @@ func drawBitmapString(dst *ebiten.Image, view *skinview.View, face text.Face, s 
 		if x+5 > dstRect.Min.X {
 			glyph, ok := view.Glyph(r)
 			if ok {
-				op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+				var op ebiten.DrawImageOptions
+				op.Filter = ebiten.FilterNearest
 				op.GeoM.Translate(float64(x), float64(y))
-				clipped.DrawImage(glyph, op)
+				clipped.DrawImage(glyph, &op)
 			}
 		}
 		x += 5
@@ -227,13 +302,14 @@ func drawTimeDisplay(dst *ebiten.Image, view *skinview.View, pos, dur time.Durat
 	if showMinus {
 		minusName := skin.MinusSpriteName(useEx)
 		if view.HasSprite(minusName) {
-			op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+			var op ebiten.DrawImageOptions
+			op.Filter = ebiten.FilterNearest
 			if useEx {
 				op.GeoM.Translate(39, 26)
 			} else {
 				op.GeoM.Translate(38, 32)
 			}
-			dst.DrawImage(view.Sprite(minusName), op)
+			dst.DrawImage(view.Sprite(minusName), &op)
 		}
 	}
 
@@ -248,8 +324,9 @@ func drawTimeDisplay(dst *ebiten.Image, view *skinview.View, pos, dur time.Durat
 	}
 	for _, d := range digits {
 		name := skin.NumberSpriteName(d.val, useEx)
-		op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+		var op ebiten.DrawImageOptions
+		op.Filter = ebiten.FilterNearest
 		op.GeoM.Translate(float64(d.x), 26)
-		dst.DrawImage(view.Sprite(name), op)
+		dst.DrawImage(view.Sprite(name), &op)
 	}
 }

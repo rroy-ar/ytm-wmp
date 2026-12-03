@@ -280,6 +280,7 @@ type Game struct {
 	visState
 	settingsState
 	toastState
+	ttfCache
 
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -493,11 +494,17 @@ func (g *Game) Update() error {
 		if g.shadeEQ {
 			g.updateEQShadeDrag(cursorX, mousePressed)
 		} else {
+			g.ensureEQCache()
 			g.updateEQDrag(g.eqTop(), cursorY, mousePressed)
 		}
 	}
-	if !g.hidePL && !g.browserMode && !g.shadePL {
-		g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed)
+	if !g.hidePL && !g.shadePL {
+		if g.browserMode {
+			g.ensureBrowserCache()
+		} else {
+			g.ensurePlaylistCache()
+			g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed)
+		}
 	}
 
 	if clicked != "" {
@@ -752,16 +759,18 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 	}
 
 	// Volume slider (107, 57).
-	opVol := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	var opVol ebiten.DrawImageOptions
+	opVol.Filter = ebiten.FilterNearest
 	opVol.GeoM.Translate(float64(MainVolumeBounds.Min.X), float64(MainVolumeBounds.Min.Y))
-	screen.DrawImage(g.view.VolumeFrame(snap.Volume), opVol)
+	screen.DrawImage(g.view.VolumeFrame(snap.Volume), &opVol)
 	volThumbX := MainVolumeBounds.Min.X + int(math.Round(clampUnit(snap.Volume)*float64(65-14)))
 	g.drawOptionalThumb(screen, skin.MainVolumeThumb, skin.MainVolumeThumbSelected, g.dragSlider == WidgetMainVolume, image.Pt(volThumbX, MainVolumeBounds.Min.Y+1))
 
 	// Balance slider (177, 57).
-	opBal := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	var opBal ebiten.DrawImageOptions
+	opBal.Filter = ebiten.FilterNearest
 	opBal.GeoM.Translate(float64(MainBalanceBounds.Min.X), float64(MainBalanceBounds.Min.Y))
-	screen.DrawImage(g.view.BalanceFrame(g.balance), opBal)
+	screen.DrawImage(g.view.BalanceFrame(g.balance), &opBal)
 	balRatio := (g.balance + 1.0) / 2.0
 	balThumbX := MainBalanceBounds.Min.X + int(math.Round(clampUnit(balRatio)*float64(MainBalanceBounds.Dx()-14)))
 	g.drawOptionalThumb(screen, skin.MainBalanceThumb, skin.MainBalanceThumbActive, g.dragSlider == WidgetMainBalance, image.Pt(balThumbX, MainBalanceBounds.Min.Y+1))
@@ -1009,6 +1018,18 @@ func (g *Game) Close() {
 		if g.visImg != nil {
 			g.visImg.Deallocate()
 			g.visImg = nil
+		}
+		if g.plCacheImg != nil {
+			g.plCacheImg.Deallocate()
+			g.plCacheImg = nil
+		}
+		if g.eqCacheImg != nil {
+			g.eqCacheImg.Deallocate()
+			g.eqCacheImg = nil
+		}
+		if g.browserCacheImg != nil {
+			g.browserCacheImg.Deallocate()
+			g.browserCacheImg = nil
 		}
 		if g.view != nil {
 			g.view.Deallocate()
@@ -1401,8 +1422,7 @@ func (g *Game) drainSkinLoads() {
 			g.skinPath = res.path
 			g.skinName = filepath.Base(res.path)
 			g.view = skinview.New(res.skin)
-			g.visDirty = true
-			g.visTickCountdown = 0
+			g.invalidatePanelCaches()
 			g.clearError()
 			g.markConfigDirty()
 			g.setTransientStatus("SKIN: " + strings.ToUpper(g.skinName))
@@ -1452,11 +1472,20 @@ func (g *Game) spriteName(name string) string {
 	return name
 }
 
+func (g *Game) invalidatePanelCaches() {
+	g.visDirty = true
+	g.visTickCountdown = 0
+	g.plCacheValid = false
+	g.eqCacheValid = false
+	g.browserCacheValid = false
+}
+
 func (g *Game) drawSprite(dst *ebiten.Image, name string, at image.Point) {
 	img := g.view.Sprite(name)
-	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterNearest}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(float64(at.X), float64(at.Y))
-	dst.DrawImage(img, op)
+	dst.DrawImage(img, &op)
 
 	if g.view.Missing(name) {
 		// A silent skip makes coordinate bugs nearly impossible to find.

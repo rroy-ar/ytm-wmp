@@ -120,3 +120,76 @@ func TestVisRingConcurrent(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestVisRingSeqAndLargePush(t *testing.T) {
+	r := NewVisRing(4)
+	if r.Seq() != 0 {
+		t.Fatalf("initial Seq = %d, want 0", r.Seq())
+	}
+	r.Push(nil)
+	if r.Seq() != 0 {
+		t.Fatalf("empty Push bumped Seq to %d", r.Seq())
+	}
+
+	r.Push([]float32{1, 2})
+	s1 := r.Seq()
+	r.Push([]float32{3, 4, 5})
+	s2 := r.Seq()
+	if !(s2 > s1 && s1 > 0) {
+		t.Fatalf("Seq did not monotonically increase: s1=%d s2=%d", s1, s2)
+	}
+	got := make([]float32, 4)
+	if n := r.Latest(got); n != 4 {
+		t.Fatalf("Latest n = %d, want 4", n)
+	}
+	want := []float32{2, 3, 4, 5}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// Push larger than capacity keeps tail.
+	r.Push([]float32{10, 11, 12, 13, 14, 15})
+	s3 := r.Seq()
+	if s3 <= s2 {
+		t.Fatalf("large Push did not bump Seq: s2=%d s3=%d", s2, s3)
+	}
+	if n := r.Latest(got); n != 4 {
+		t.Fatalf("Latest after large Push = %d, want 4", n)
+	}
+	wantTail := []float32{12, 13, 14, 15}
+	for i := range wantTail {
+		if got[i] != wantTail[i] {
+			t.Fatalf("tail got[%d] = %v, want %v", i, got[i], wantTail[i])
+		}
+	}
+
+	r.Reset()
+	if r.Seq() <= s3 {
+		t.Fatalf("Reset did not bump Seq")
+	}
+}
+
+func BenchmarkComputeSpectrum(b *testing.B) {
+	samples := make([]float32, VisFFTSize)
+	for i := range samples {
+		samples[i] = float32(math.Sin(2 * math.Pi * 1000.0 * float64(i) / float64(SampleRate)))
+	}
+	var bars [VisBarCount]float64
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ComputeSpectrum(samples, bars[:])
+	}
+}
+
+func BenchmarkVisRingPush(b *testing.B) {
+	ring := NewVisRing(VisRingCapacity)
+	chunk := make([]float32, 512)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ring.Push(chunk)
+	}
+}

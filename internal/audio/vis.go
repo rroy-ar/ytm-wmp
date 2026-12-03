@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -22,6 +23,7 @@ type VisRing struct {
 	buf   []float32
 	write int
 	count int
+	seq   atomic.Uint64
 }
 
 // NewVisRing creates a ring buffer with capacity samples (defaults to VisRingCapacity).
@@ -32,6 +34,11 @@ func NewVisRing(capacity int) *VisRing {
 	return &VisRing{buf: make([]float32, capacity)}
 }
 
+// Seq returns a monotonic sequence counter bumped on Push and Reset.
+func (r *VisRing) Seq() uint64 {
+	return r.seq.Load()
+}
+
 // Reset clears all buffered samples.
 func (r *VisRing) Reset() {
 	r.mu.Lock()
@@ -39,6 +46,7 @@ func (r *VisRing) Reset() {
 	r.write = 0
 	r.count = 0
 	r.mu.Unlock()
+	r.seq.Add(1)
 }
 
 // Push appends mono samples into the ring buffer.
@@ -54,16 +62,26 @@ func (r *VisRing) Push(samples []float32) {
 		r.write = 0
 		r.count = capN
 		r.mu.Unlock()
+		r.seq.Add(1)
 		return
 	}
-	for _, s := range samples {
-		r.buf[r.write] = s
-		r.write = (r.write + 1) % capN
-		if r.count < capN {
-			r.count++
-		}
+	first := capN - r.write
+	if len(samples) <= first {
+		copy(r.buf[r.write:], samples)
+	} else {
+		copy(r.buf[r.write:], samples[:first])
+		copy(r.buf, samples[first:])
+	}
+	r.write += len(samples)
+	if r.write >= capN {
+		r.write -= capN
+	}
+	r.count += len(samples)
+	if r.count > capN {
+		r.count = capN
 	}
 	r.mu.Unlock()
+	r.seq.Add(1)
 }
 
 // Latest copies up to len(dst) most-recent samples in chronological order (oldest first).
@@ -167,6 +185,67 @@ var hannWindow1024 = func() [VisFFTSize]float64 {
 	return w
 }()
 
+var fftBitRev1024 = func() [VisFFTSize]int {
+	var perm [VisFFTSize]int
+	j := 0
+	for i := 1; i < VisFFTSize; i++ {
+		bit := VisFFTSize >> 1
+		for j&bit != 0 {
+			j ^= bit
+			bit >>= 1
+		}
+		j ^= bit
+		perm[i] = j
+	}
+	return perm
+}()
+
+var (
+	fftTwiddleRe1024 [VisFFTSize]float64
+	fftTwiddleIm1024 [VisFFTSize]float64
+	visBarBins19     [VisBarCount][2]int
+)
+
+func init() {
+	for size := 2; size <= VisFFTSize; size <<= 1 {
+		half := size >> 1
+		angleStep := -2.0 * math.Pi / float64(size)
+		for k := 0; k < half; k++ {
+			angle := angleStep * float64(k)
+			fftTwiddleRe1024[half+k] = math.Cos(angle)
+			fftTwiddleIm1024[half+k] = math.Sin(angle)
+		}
+	}
+	for b := 0; b < VisBarCount; b++ {
+		visBarBins19[b][0], visBarBins19[b][1] = spectrumBarBinRange(b, VisBarCount)
+	}
+}
+
+func spectrumBarBinRange(b, numBars int) (int, int) {
+	const minFreq = 60.0
+	const maxFreq = 16000.0
+	binHz := float64(SampleRate) / float64(VisFFTSize)
+	maxBin := VisFFTSize/2 - 1
+
+	fLow := minFreq * math.Pow(maxFreq/minFreq, float64(b)/float64(numBars))
+	fHigh := minFreq * math.Pow(maxFreq/minFreq, float64(b+1)/float64(numBars))
+	k0 := int(math.Floor(fLow / binHz))
+	k1 := int(math.Ceil(fHigh / binHz))
+	if k0 < 1 {
+		k0 = 1
+	}
+	if k1 <= k0 {
+		k1 = k0 + 1
+	}
+	if k1 > maxBin {
+		k1 = maxBin
+	}
+	if k0 > maxBin {
+		k0 = maxBin
+	}
+	return k0, k1
+}
+
 // ComputeSpectrum runs a Hann-windowed 1024-point FFT on samples and writes
 // normalized [0, 1] logarithmic band energies into bars.
 func ComputeSpectrum(samples []float32, bars []float64) {
@@ -189,42 +268,29 @@ func ComputeSpectrum(samples []float32, bars []float64) {
 
 	fftRadix2(re[:], im[:])
 
-	// Map positive bins [1 .. VisFFTSize/2-1] across log-spaced frequencies
-	// from 60 Hz to 16 kHz.
-	const minFreq = 60.0
-	const maxFreq = 16000.0
-	binHz := float64(SampleRate) / float64(VisFFTSize)
-	maxBin := VisFFTSize/2 - 1
 	numBars := len(bars)
+	usePrecomputed := numBars == VisBarCount
+	const normFactor = 1.0 / (float64(VisFFTSize) * 0.25)
 
 	for b := 0; b < numBars; b++ {
-		fLow := minFreq * math.Pow(maxFreq/minFreq, float64(b)/float64(numBars))
-		fHigh := minFreq * math.Pow(maxFreq/minFreq, float64(b+1)/float64(numBars))
-		k0 := int(math.Floor(fLow / binHz))
-		k1 := int(math.Ceil(fHigh / binHz))
-		if k0 < 1 {
-			k0 = 1
-		}
-		if k1 <= k0 {
-			k1 = k0 + 1
-		}
-		if k1 > maxBin {
-			k1 = maxBin
-		}
-		if k0 > maxBin {
-			k0 = maxBin
+		var k0, k1 int
+		if usePrecomputed {
+			k0, k1 = visBarBins19[b][0], visBarBins19[b][1]
+		} else {
+			k0, k1 = spectrumBarBinRange(b, numBars)
 		}
 
-		peakMag := 0.0
+		peakMag2 := 0.0
 		for k := k0; k <= k1; k++ {
-			mag := math.Hypot(re[k], im[k])
-			if mag > peakMag {
-				peakMag = mag
+			rk, ik := re[k], im[k]
+			mag2 := rk*rk + ik*ik
+			if mag2 > peakMag2 {
+				peakMag2 = mag2
 			}
 		}
 
 		// Normalize by N/4 (Hann coherent gain ~0.5 * N/2) and map [-60 dB, 0 dB] -> [0, 1].
-		norm := peakMag / (float64(VisFFTSize) * 0.25)
+		norm := math.Sqrt(peakMag2) * normFactor
 		if norm < 1e-6 {
 			bars[b] = 0
 			continue
@@ -242,7 +308,35 @@ func ComputeSpectrum(samples []float32, bars []float64) {
 
 func fftRadix2(re, im []float64) {
 	n := len(re)
-	// Bit-reversal permutation.
+	if n == VisFFTSize {
+		for i := 1; i < VisFFTSize; i++ {
+			j := fftBitRev1024[i]
+			if i < j {
+				re[i], re[j] = re[j], re[i]
+				im[i], im[j] = im[j], im[i]
+			}
+		}
+		for size := 2; size <= VisFFTSize; size <<= 1 {
+			half := size >> 1
+			for start := 0; start < VisFFTSize; start += size {
+				for k := 0; k < half; k++ {
+					wRe := fftTwiddleRe1024[half+k]
+					wIm := fftTwiddleIm1024[half+k]
+					even := start + k
+					odd := even + half
+					tRe := wRe*re[odd] - wIm*im[odd]
+					tIm := wRe*im[odd] + wIm*re[odd]
+					re[odd] = re[even] - tRe
+					im[odd] = im[even] - tIm
+					re[even] += tRe
+					im[even] += tIm
+				}
+			}
+		}
+		return
+	}
+
+	// Bit-reversal permutation for generic lengths.
 	j := 0
 	for i := 1; i < n; i++ {
 		bit := n >> 1

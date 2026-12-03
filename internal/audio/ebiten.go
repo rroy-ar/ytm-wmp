@@ -311,6 +311,17 @@ func (s *EbitenSink) ReadVisSamples(dst []float32) int {
 	return vis.Latest(dst)
 }
 
+// VisSeq returns the monotonic visualizer ring sequence counter, or 0 if unset.
+func (s *EbitenSink) VisSeq() uint64 {
+	s.mu.Lock()
+	vis := s.visRing
+	s.mu.Unlock()
+	if vis == nil {
+		return 0
+	}
+	return vis.Seq()
+}
+
 // Close stops the current player and releases ffmpeg. It is safe to call more
 // than once and while Play is unwinding.
 func (s *EbitenSink) Close() {

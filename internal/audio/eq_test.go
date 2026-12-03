@@ -230,3 +230,83 @@ func TestEQReaderConcurrentSetEQ(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestEQReaderFlatEnabledDirectBypass(t *testing.T) {
+	in := makeSinePCM(440, 256, 0.5)
+	r := NewEQReader(bytes.NewReader(in), EQSettings{
+		Enabled:  true,
+		PreampDB: 0,
+	})
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(out, in) {
+		t.Fatalf("flat unity EQ modified PCM bytes")
+	}
+}
+
+func TestEQReaderActiveCompactionMatchesFullBands(t *testing.T) {
+	in := makeSinePCM(1000, 512, 0.3)
+	s := EQSettings{
+		Enabled:  true,
+		PreampDB: -2.0,
+		BandsDB:  [NumEQBands]float64{0, 4.5, 0, 0, -6.0, 0, 0, 3.0, 0, 0},
+	}
+	r := NewEQReader(bytes.NewReader(in), s)
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+
+	// Reference single-band-at-a-time processing over all 10 bands.
+	want := append([]byte(nil), in...)
+	preamp := math.Pow(10, s.PreampDB/20.0)
+	var coeffs [NumEQBands]biquadCoeffs
+	var active [NumEQBands]bool
+	var states [NumEQBands]biquadState
+	for i, f := range EQFrequencies {
+		coeffs[i], active[i] = peakingBiquad(f, SampleRate, eqFilterQ, s.BandsDB[i])
+	}
+	for off := 0; off+FrameSize <= len(want); off += FrameSize {
+		l := float64(math.Float32frombits(binary.LittleEndian.Uint32(want[off:off+4]))) * preamp
+		rv := float64(math.Float32frombits(binary.LittleEndian.Uint32(want[off+4:off+8]))) * preamp
+		for i := 0; i < NumEQBands; i++ {
+			if !active[i] {
+				continue
+			}
+			c := coeffs[i]
+			st := &states[i]
+			yL := c.b0*l + st.z1L
+			st.z1L = c.b1*l - c.a1*yL + st.z2L
+			st.z2L = c.b2*l - c.a2*yL
+			l = yL
+			yR := c.b0*rv + st.z1R
+			st.z1R = c.b1*rv - c.a1*yR + st.z2R
+			st.z2R = c.b2*rv - c.a2*yR
+			rv = yR
+		}
+		binary.LittleEndian.PutUint32(want[off:off+4], math.Float32bits(clampSample(l)))
+		binary.LittleEndian.PutUint32(want[off+4:off+8], math.Float32bits(clampSample(rv)))
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("compacted active EQ output differed from full 10-band reference")
+	}
+}
+
+func BenchmarkEQReaderProcess(b *testing.B) {
+	buf := makeSinePCM(1000, 1024, 0.3)
+	s := EQSettings{
+		Enabled:  true,
+		PreampDB: 0,
+		BandsDB:  [NumEQBands]float64{3, 0, 0, -2, 0, 0, 4, 0, 0, 0},
+	}
+	r := NewEQReader(nil, s)
+	work := make([]byte, len(buf))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		copy(work, buf)
+		r.processFrames(work)
+	}
+}

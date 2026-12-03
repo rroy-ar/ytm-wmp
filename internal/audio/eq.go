@@ -91,12 +91,16 @@ type EQReader struct {
 	src        io.Reader
 	sampleRate float64
 
-	mu       sync.Mutex
-	settings EQSettings
-	preamp   float64
-	coeffs   [NumEQBands]biquadCoeffs
-	active   [NumEQBands]bool
-	states   [NumEQBands]biquadState
+	mu           sync.Mutex
+	settings     EQSettings
+	preamp       float64
+	unityPreamp  bool
+	coeffs       [NumEQBands]biquadCoeffs
+	active       [NumEQBands]bool
+	activeCoeffs [NumEQBands]biquadCoeffs
+	activeIdx    [NumEQBands]int
+	numActive    int
+	states       [NumEQBands]biquadState
 
 	inBuf  [FrameSize]byte
 	inLen  int
@@ -125,11 +129,19 @@ func (r *EQReader) SetEQ(s EQSettings) {
 	wasEnabled := r.settings.Enabled
 	r.settings = s
 	r.preamp = math.Pow(10, s.PreampDB/20.0)
+	r.unityPreamp = math.Abs(r.preamp-1.0) < 1e-6
+	numActive := 0
 	for i, freq := range EQFrequencies {
 		c, active := peakingBiquad(freq, r.sampleRate, eqFilterQ, s.BandsDB[i])
 		r.coeffs[i] = c
 		r.active[i] = active
+		if active {
+			r.activeCoeffs[numActive] = c
+			r.activeIdx[numActive] = i
+			numActive++
+		}
 	}
+	r.numActive = numActive
 	if !wasEnabled && s.Enabled {
 		r.states = [NumEQBands]biquadState{}
 	}
@@ -159,9 +171,10 @@ func (r *EQReader) Read(p []byte) (int, error) {
 
 	r.mu.Lock()
 	enabled := r.settings.Enabled
+	flatUnity := r.numActive == 0 && r.unityPreamp
 	r.mu.Unlock()
 
-	if !enabled && r.inLen == 0 {
+	if (!enabled || flatUnity) && r.inLen == 0 {
 		return r.src.Read(p)
 	}
 
@@ -229,24 +242,32 @@ func (r *EQReader) processFrames(buf []byte) {
 		return
 	}
 	preamp := r.preamp
-	coeffs := r.coeffs
-	active := r.active
-	states := r.states
+	unityPreamp := r.unityPreamp
+	numActive := r.numActive
+	activeCoeffs := r.activeCoeffs
+	activeIdx := r.activeIdx
+	var states [NumEQBands]biquadState
+	for j := 0; j < numActive; j++ {
+		states[j] = r.states[activeIdx[j]]
+	}
 	r.mu.Unlock()
+
+	if numActive == 0 && unityPreamp {
+		return
+	}
 
 	for off := 0; off+FrameSize <= len(buf); off += FrameSize {
 		l := float64(math.Float32frombits(binary.LittleEndian.Uint32(buf[off : off+4])))
 		rv := float64(math.Float32frombits(binary.LittleEndian.Uint32(buf[off+4 : off+8])))
 
-		l *= preamp
-		rv *= preamp
+		if !unityPreamp {
+			l *= preamp
+			rv *= preamp
+		}
 
-		for i := 0; i < NumEQBands; i++ {
-			if !active[i] {
-				continue
-			}
-			c := coeffs[i]
-			st := &states[i]
+		for j := 0; j < numActive; j++ {
+			c := activeCoeffs[j]
+			st := &states[j]
 
 			yL := c.b0*l + st.z1L
 			st.z1L = c.b1*l - c.a1*yL + st.z2L
@@ -264,19 +285,21 @@ func (r *EQReader) processFrames(buf []byte) {
 	}
 
 	r.mu.Lock()
-	r.states = states
+	for j := 0; j < numActive; j++ {
+		r.states[activeIdx[j]] = states[j]
+	}
 	r.mu.Unlock()
 }
 
 func clampSample(v float64) float32 {
+	if v >= -1.0 && v <= 1.0 {
+		return float32(v)
+	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
 	}
 	if v > 1.0 {
 		return 1.0
 	}
-	if v < -1.0 {
-		return -1.0
-	}
-	return float32(v)
+	return -1.0
 }

@@ -108,7 +108,7 @@ Implemented and covered by tests:
   shuffle/repeat/autoplay, track ID, skin name, missing sprite count, cursor,
   and hit/sprite rects), plus CPU/GPU optimizations: `SetScreenClearedEveryFrame(false)`
   dirty-state skip-draw, single-texture `76x16` visualizer rasterization at
-  20 Hz focused / 10 Hz unfocused (skipped when minimized or shaded), cached TTF
+  60 Hz focused / 30 Hz unfocused with `VisSeq`-gated FFT (skipped when minimized or shaded), cached TTF
   text metrics and offscreen Playlist/EQ/Browser panel caches, throttled OS window
   focus/minimized polling, and zero-alloc `Update()`.
 - `internal/playback` runs the Phase 2 actor (`Controller`), state machine,
@@ -1268,6 +1268,7 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem`)
 
 Recent trail as of this update (newest first):
 
+- `afceb19` fix(ui): run visualizer smoothly at 60 Hz and eliminate inter-chunk jiggle
 - `c6d2c4c` perf(ui): add dirty-state skip-draw, cached focus/minimized checks, and zero-alloc Update
 - `177dc17` perf(ui): cache TTF text metrics and offscreen Playlist, EQ, and Browser panels
 - `d51b50c` perf(ui): rasterize visualizer to single 76x16 texture and throttle FFT cadence

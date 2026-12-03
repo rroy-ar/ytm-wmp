@@ -55,4 +55,4 @@ jobs:
             "dist/ytm-wmp-${VERSION}-linux-amd64.tar.gz" \
             "dist/SHA256SUMS" \
             --title "ytm-wmp ${VERSION}" \
-            --generate-notes
+            --notes-from-tag

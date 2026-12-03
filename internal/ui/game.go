@@ -145,6 +145,12 @@ func WithIME(enabled bool) GameOption {
 	return func(g *Game) { g.imeEnabled = enabled }
 }
 
+// WithWindowStatePoller registers a callback that reports (focused, minimized)
+// for the OS window. Game throttles polling to avoid per-frame GLFW round-trips.
+func WithWindowStatePoller(fn func() (focused, minimized bool)) GameOption {
+	return func(g *Game) { g.windowStatePoller = fn }
+}
+
 // WithToolStatus seeds initial yt-dlp and ffmpeg dependency statuses.
 func WithToolStatus(ytdlp, ffmpeg ToolStatus) GameOption {
 	return func(g *Game) {
@@ -249,8 +255,9 @@ type Game struct {
 	windowFocused   bool
 	windowMinimized bool
 
-	windowResizer    func(w, h int)
-	lastCanvasHeight int
+	windowResizer     func(w, h int)
+	windowStatePoller func() (focused, minimized bool)
+	lastCanvasHeight  int
 
 	showEQ       bool
 	hidePL       bool
@@ -262,17 +269,31 @@ type Game struct {
 	focusedPanel panelKind
 	titleClick   doubleClickTracker
 
-	tick            uint64
-	timeRemaining   bool
-	balance         float64
-	dragSlider      string
-	seekPreviewFrac float64
-	transientMsg    string
-	transientUntil  time.Time
+	tick              uint64
+	now               time.Time
+	marqueeStep       uint64
+	cachedMarqueeID   string
+	cachedMarqueeTit  string
+	cachedMarqueeArt  string
+	cachedMarqueeDur  time.Duration
+	cachedMarqueeLine string
+	timeRemaining     bool
+	balance           float64
+	dragSlider        string
+	seekPreviewFrac   float64
+	transientMsg      string
+	transientUntil    time.Time
 
 	errText        string
 	startupWarning string
 	configSaver    *store.DebouncedSaver
+	widgetBuf      []Widget
+
+	lastScreen       *ebiten.Image
+	lastScreenBounds image.Rectangle
+	lastDrawnState   frameState
+	hasDrawn         bool
+	drawCount        uint64
 
 	browserPanel
 	playlistPanel
@@ -299,6 +320,7 @@ func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink
 		sink:          sink,
 		skinLoadCh:    make(chan skinLoadResult, 1),
 		windowFocused: true,
+		widgetBuf:     make([]Widget, 0, 64),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -383,13 +405,20 @@ func (g *Game) syncWindowSize() {
 	}
 }
 
+func (g *Game) currentTime() time.Time {
+	if !g.now.IsZero() {
+		return g.now
+	}
+	return time.Now()
+}
+
 func (g *Game) setTransientStatus(msg string) {
 	g.transientMsg = msg
-	g.transientUntil = time.Now().Add(1500 * time.Millisecond)
+	g.transientUntil = g.currentTime().Add(1500 * time.Millisecond)
 }
 
 func (g *Game) activeWidgets() []Widget {
-	widgets := make([]Widget, 0, 64)
+	widgets := g.widgetBuf[:0]
 	if g.shadeMain {
 		widgets = append(widgets, mainShadeWidgets...)
 	} else {
@@ -398,22 +427,23 @@ func (g *Game) activeWidgets() []Widget {
 	}
 	if g.showEQ {
 		if g.shadeEQ {
-			widgets = append(widgets, eqShadeWidgetsAt(g.eqTop())...)
+			widgets = appendEQShadeWidgets(widgets, g.eqTop())
 		} else {
-			widgets = append(widgets, eqWidgetsAt(g.eqTop())...)
+			widgets = appendEQWidgets(widgets, g.eqTop())
 		}
 	}
 	if !g.hidePL {
 		switch {
 		case g.shadePL:
-			widgets = append(widgets, playlistShadeWidgetsAt(g.plTop())...)
+			widgets = appendPlaylistShadeWidgets(widgets, g.plTop())
 		case g.browserMode:
-			widgets = append(widgets, g.browserWidgetsAt(g.plTop())...)
+			widgets = g.appendBrowserWidgets(widgets, g.plTop())
 		default:
-			widgets = append(widgets, playlistWidgetsAt(g.plTop(), g.plMenu)...)
+			widgets = appendPlaylistWidgets(widgets, g.plTop(), g.plMenu)
 		}
 	}
-	widgets = append(widgets, g.toastWidgets()...)
+	widgets = g.appendToastWidgets(widgets)
+	g.widgetBuf = widgets
 	return widgets
 }
 
@@ -429,6 +459,8 @@ func (g *Game) Update() error {
 	}
 
 	g.tick++
+	now := time.Now()
+	g.now = now
 
 	// The audio context and GPU textures must be created after Ebitengine has
 	// started, so both happen on the first tick rather than in main.
@@ -450,7 +482,7 @@ func (g *Game) Update() error {
 	g.drainEvents()
 	g.drainSkinLoads()
 	g.drainSettingsResults()
-	g.expireToasts(time.Now())
+	g.expireToasts(now)
 	if g.ctrl != nil {
 		g.snap = g.ctrl.Snapshot()
 		g.hasSnap = true
@@ -460,11 +492,14 @@ func (g *Game) Update() error {
 	cursorX, cursorY := ebiten.CursorPosition()
 	mousePressed := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
 	wasMousePressed := g.pointer.Pressed()
+	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || (mousePressed && !wasMousePressed)) {
+		g.windowFocused, g.windowMinimized = g.windowStatePoller()
+	}
 	dy := g.browserDeltaY()
 	if mousePressed && !wasMousePressed {
 		pt := image.Pt(cursorX, cursorY)
 		g.updatePanelFocus(pt)
-		g.handleTitlebarDoubleClick(pt, time.Now())
+		g.handleTitlebarDoubleClick(pt, now)
 		if g.searchFocused && !pt.In(offsetRect(SearchInputBounds, dy)) && !pt.In(EjectButtonBounds) {
 			g.searchFocused = false
 		}
@@ -515,6 +550,9 @@ func (g *Game) Update() error {
 
 	g.updateSearchIME()
 	g.handleKeys()
+	if !g.windowMinimized && !g.shadeMain && g.visTickCountdown == 0 && g.tick > 1 {
+		g.marqueeStep++
+	}
 	g.stepVisualizer(g.snap.State == playback.StatePlaying)
 	g.maybeSaveEQ()
 	g.maybeSaveConfig()
@@ -636,6 +674,170 @@ func (g *Game) updateMainSliders(cursorX int, pressed bool) {
 	}
 }
 
+type frameState struct {
+	view           *skinview.View
+	canvasH        int
+	scale          float64
+	windowFocused  bool
+	focusedPanel   panelKind
+	shadeMain      bool
+	shadeEQ        bool
+	shadePL        bool
+	showEQ         bool
+	hidePL         bool
+	browserMode    bool
+	showSettings   bool
+	showArtModal   bool
+	debug          bool
+	debugTick      uint64
+	debugCur       image.Point
+	pointerHot     string
+	pointerActive  string
+	pointerPressed bool
+	dragSlider     string
+	state          playback.State
+	trackID        string
+	trackTitle     string
+	trackArtist    string
+	displaySec     int
+	durSec         int
+	posThumbX      int
+	volThumbX      int
+	volFrameIdx    int
+	balThumbX      int
+	balFrameIdx    int
+	eqShadeVolX    int
+	eqShadeBalX    int
+	shuffle        bool
+	repeat         playback.RepeatMode
+	autoplay       bool
+	timeRemaining  bool
+	blinkOff       bool
+	marqueeMsg     string
+	marqueeScroll  int
+	visMode        visMode
+	visEpoch       uint64
+	visImgReady    bool
+	eqKey          eqRenderKey
+	plKey          playlistRenderKey
+	browserKey     browserRenderKey
+	toastMsg       string
+	toastKind      toastKind
+	toastAction    string
+}
+
+func (g *Game) computeFrameState() frameState {
+	snap := g.snap
+	now := g.currentTime()
+	st := frameState{
+		view:           g.view,
+		canvasH:        g.canvasHeight(),
+		scale:          store.SanitizeScale(g.scale),
+		windowFocused:  g.windowFocused,
+		focusedPanel:   g.focusedPanel,
+		shadeMain:      g.shadeMain,
+		shadeEQ:        g.shadeEQ,
+		shadePL:        g.shadePL,
+		showEQ:         g.showEQ,
+		hidePL:         g.hidePL,
+		browserMode:    g.browserMode,
+		showSettings:   g.showSettings,
+		showArtModal:   g.showArtModal,
+		debug:          g.debug,
+		pointerActive:  g.pointer.Active(),
+		pointerPressed: g.pointer.Pressed(),
+		dragSlider:     g.dragSlider,
+		state:          snap.State,
+		trackID:        snap.Track.ID,
+		trackTitle:     snap.Track.Title,
+		trackArtist:    snap.Track.Artist,
+		durSec:         int(snap.Duration.Round(time.Second).Seconds()),
+		shuffle:        snap.Shuffle,
+		repeat:         snap.Repeat,
+		autoplay:       snap.Autoplay,
+		timeRemaining:  g.timeRemaining,
+		posThumbX:      -1,
+	}
+	if g.debug {
+		st.debugTick = g.tick / 6
+		st.debugCur = g.pointer.Position()
+		st.pointerHot = g.pointer.Hot()
+	} else if g.plMenu != plMenuNone {
+		st.pointerHot = g.pointer.Hot()
+	}
+
+	if snap.State != playback.StateIdle {
+		display := snap.Position
+		if g.timeRemaining && snap.Duration > 0 {
+			display = snap.Duration - snap.Position
+			if display < 0 {
+				display = 0
+			}
+		}
+		if display < 0 {
+			display = 0
+		}
+		st.displaySec = int(math.Floor(display.Seconds()))
+		if snap.State == playback.StatePaused {
+			st.blinkOff = (g.tick/30)%2 == 1
+		}
+		if snap.Duration > 0 {
+			frac := float64(snap.Position) / float64(snap.Duration)
+			if g.dragSlider == WidgetMainPosition || g.dragSlider == WidgetMainShadePos {
+				frac = g.seekPreviewFrac
+			}
+			frac = clampUnit(frac)
+			if g.shadeMain {
+				st.posThumbX = MainShadePosBounds.Min.X + int(math.Round(frac*float64(MainShadePosBounds.Dx()-3)))
+			} else {
+				st.posThumbX = MainPositionBounds.Min.X + int(math.Round(frac*float64(MainPositionBounds.Dx()-29)))
+			}
+		}
+	}
+
+	if !g.shadeMain {
+		vol := clampUnit(snap.Volume)
+		st.volThumbX = MainVolumeBounds.Min.X + int(math.Round(vol*float64(65-14)))
+		st.volFrameIdx = skin.VolumeFrameRect(vol).Min.Y / 15
+		balRatio := clampUnit((g.balance + 1.0) / 2.0)
+		st.balThumbX = MainBalanceBounds.Min.X + int(math.Round(balRatio*float64(MainBalanceBounds.Dx()-14)))
+		st.balFrameIdx = skin.BalanceFrameRect(g.balance).Min.Y / 15
+
+		msg := g.marqueeText(snap)
+		st.marqueeMsg = msg
+		st.marqueeScroll = g.marqueeScrollPx(msg)
+		st.visMode = g.visMode
+		st.visEpoch = g.visEpoch
+		st.visImgReady = g.visImg != nil
+	}
+
+	if g.view != nil && g.showEQ {
+		if g.shadeEQ {
+			volFrac := clampUnit(snap.Volume)
+			st.eqShadeVolX = 61 + int(math.Round(volFrac*float64(97-3)))
+			balFrac := clampUnit((g.balance + 1.0) / 2.0)
+			st.eqShadeBalX = 164 + int(math.Round(balFrac*float64(42-3)))
+		} else {
+			st.eqKey = g.computeEQRenderKey(g.focusedPanel == panelEQ && g.windowFocused)
+		}
+	}
+
+	if !g.hidePL && !g.shadePL {
+		if g.browserMode || g.view == nil {
+			st.browserKey = g.computeBrowserRenderKey()
+		} else {
+			st.plKey, _, _ = g.computePlaylistRenderKey(g.focusedPanel == panelPlaylist && g.windowFocused, now)
+		}
+	}
+
+	if t, ok := g.activeToast(); ok {
+		st.toastMsg = t.message
+		st.toastKind = t.kind
+		st.toastAction = t.actionID
+	}
+	return st
+}
+
 // Draw renders the main window, optional EQ window, and Playlist/Browser panel.
 // It never does I/O, resolves URLs, or allocates textures.
 func (g *Game) Draw(screen *ebiten.Image) {
@@ -643,6 +845,15 @@ func (g *Game) Draw(screen *ebiten.Image) {
 		g.snap = g.ctrl.Snapshot()
 		g.hasSnap = true
 	}
+	if g.windowMinimized && g.hasDrawn && screen == g.lastScreen {
+		return
+	}
+	bounds := screen.Bounds()
+	cur := g.computeFrameState()
+	if g.hasDrawn && screen == g.lastScreen && bounds == g.lastScreenBounds && cur == g.lastDrawnState {
+		return
+	}
+
 	screen.Fill(color.RGBA{R: 0x0c, G: 0x0f, B: 0x14, A: 0xff})
 
 	if g.view == nil {
@@ -679,6 +890,12 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	if g.debug {
 		g.drawDebug(screen)
 	}
+
+	g.lastScreen = screen
+	g.lastScreenBounds = bounds
+	g.lastDrawnState = cur
+	g.hasDrawn = true
+	g.drawCount++
 }
 
 func (g *Game) drawMainWindow(screen *ebiten.Image) {
@@ -686,7 +903,7 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 	g.drawSprite(screen, skin.MainBackground, image.Pt(0, 0))
 
 	titleName := skin.TitlebarIdle
-	if g.focusedPanel == panelMain && ebiten.IsFocused() {
+	if g.focusedPanel == panelMain && g.windowFocused {
 		titleName = skin.TitlebarActive
 	}
 	g.drawSprite(screen, titleName, image.Pt(0, 0))
@@ -744,7 +961,8 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 	g.drawVisualizer(screen)
 
 	// Marquee text.
-	drawMarquee(screen, g.view, g.textFace, g.marqueeText(snap), g.tick)
+	msg := g.marqueeText(snap)
+	drawMarqueeAt(screen, g.view, g.textFace, msg, g.marqueeScrollPx(msg))
 
 	// Bitrate / sample rate + stereo/mono indicators.
 	if snap.State != playback.StateIdle {
@@ -839,14 +1057,14 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 func (g *Game) drawMainShade(screen *ebiten.Image) {
 	snap := g.snap
 	bgName := skin.MainShadeBg
-	if g.focusedPanel == panelMain && ebiten.IsFocused() {
+	if g.focusedPanel == panelMain && g.windowFocused {
 		bgName = skin.MainShadeBgSelected
 	}
 	if g.view.HasSprite(bgName) {
 		g.drawSprite(screen, bgName, image.Pt(0, 0))
 	} else {
 		titleName := skin.TitlebarIdle
-		if g.focusedPanel == panelMain && ebiten.IsFocused() {
+		if g.focusedPanel == panelMain && g.windowFocused {
 			titleName = skin.TitlebarActive
 		}
 		g.drawSprite(screen, titleName, image.Pt(0, 0))
@@ -957,21 +1175,45 @@ func shadeClockText(pos, dur time.Duration, state playback.State, remaining, bli
 	return fmt.Sprintf("%s%02d:%02d", prefix, mins, secs)
 }
 
+func (g *Game) marqueeScrollPx(msg string) int {
+	step := g.marqueeStep
+	if step == 0 && g.tick > 0 {
+		step = g.tick / marqueeStepFrames
+	}
+	return marqueeScrollPxForStep(msg, step)
+}
+
 func (g *Game) marqueeText(snap playback.Snapshot) string {
-	if g.transientMsg != "" && time.Now().Before(g.transientUntil) {
+	if g.transientMsg != "" && g.currentTime().Before(g.transientUntil) {
 		return g.transientMsg
 	}
+	if snap.Track.ID == g.cachedMarqueeID &&
+		snap.Track.Title == g.cachedMarqueeTit &&
+		snap.Track.Artist == g.cachedMarqueeArt &&
+		snap.Duration == g.cachedMarqueeDur &&
+		g.cachedMarqueeLine != "" {
+		return g.cachedMarqueeLine
+	}
 	title := trackDisplayTitle(snap.Track)
+	var line string
 	if title == "" {
-		return "YTM-WMP CLASSIC PLAYER"
+		line = "YTM-WMP CLASSIC PLAYER"
+	} else {
+		if snap.Track.Artist != "" && snap.Track.Title != "" {
+			title = snap.Track.Artist + " - " + snap.Track.Title
+		}
+		if snap.Duration > 0 {
+			line = fmt.Sprintf("%s (%s)", title, formatClock(snap.Duration))
+		} else {
+			line = title
+		}
 	}
-	if snap.Track.Artist != "" && snap.Track.Title != "" {
-		title = snap.Track.Artist + " - " + snap.Track.Title
-	}
-	if snap.Duration > 0 {
-		return fmt.Sprintf("%s (%s)", title, formatClock(snap.Duration))
-	}
-	return title
+	g.cachedMarqueeID = snap.Track.ID
+	g.cachedMarqueeTit = snap.Track.Title
+	g.cachedMarqueeArt = snap.Track.Artist
+	g.cachedMarqueeDur = snap.Duration
+	g.cachedMarqueeLine = line
+	return line
 }
 
 func clampUnit(v float64) float64 {
@@ -1270,11 +1512,13 @@ func (g *Game) drainEvents() {
 				if vid := model.NormalizeTrackID(e.Track.ID); vid != "" {
 					delete(g.enrichFailed, vid)
 				}
+				g.enrichDirty = true
 				g.maybeEnrichTrack(e.Track)
 				g.requestArtwork(e.Track)
 				g.markConfigDirty()
 			case playback.QueueChanged:
 				clear(g.enrichFailed)
+				g.enrichDirty = true
 				g.markConfigDirty()
 			case playback.VolumeChanged:
 				g.markConfigDirty()
@@ -1441,7 +1685,7 @@ func (g *Game) toggleDebug() {
 func (g *Game) spriteName(name string) string {
 	switch name {
 	case skin.TitlebarActive:
-		if g.focusedPanel != panelMain || !ebiten.IsFocused() {
+		if g.focusedPanel != panelMain || !g.windowFocused {
 			return skin.TitlebarIdle
 		}
 	case skin.PreviousButton:

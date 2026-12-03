@@ -104,18 +104,19 @@ type playlistRenderKey struct {
 }
 
 type playlistPanel struct {
-	plSelected    map[int]bool
-	plAnchor      int
-	plScroll      int
-	plDoubleClick doubleClickTracker
-	plMenu        playlistMenuKind
-	plScrollDrag  bool
-	plM3UPath     string
-	plStatus      string
-	plStatusUntil time.Time
-	plCacheImg    *ebiten.Image
-	plCacheValid  bool
-	plCacheKey    playlistRenderKey
+	plSelected     map[int]bool
+	plAnchor       int
+	plScroll       int
+	plDoubleClick  doubleClickTracker
+	plMenu         playlistMenuKind
+	plScrollDrag   bool
+	plM3UPath      string
+	plStatus       string
+	plStatusUntil  time.Time
+	lastPLQueueLen int
+	plCacheImg     *ebiten.Image
+	plCacheValid   bool
+	plCacheKey     playlistRenderKey
 }
 
 func (g *Game) ensurePlaylistCache() {
@@ -132,29 +133,29 @@ func (g *Game) initPlaylist() {
 
 func (g *Game) setPlaylistStatus(msg string) {
 	g.plStatus = msg
-	g.plStatusUntil = time.Now().Add(3 * time.Second)
+	g.plStatusUntil = g.currentTime().Add(3 * time.Second)
 }
 
-func playlistWidgetsAt(topY int, activeMenu playlistMenuKind) []Widget {
-	widgets := []Widget{
-		{ID: WidgetPlaylistShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
-		{ID: WidgetPlaylistClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
-		{ID: WidgetPlaylistScrollbar, Bounds: image.Rect(255, topY+20, 275, topY+194)},
-		{ID: WidgetPlaylistAdd, Bounds: image.Rect(14, topY+202, 36, topY+220)},
-		{ID: WidgetPlaylistRem, Bounds: image.Rect(43, topY+202, 65, topY+220)},
-		{ID: WidgetPlaylistSel, Bounds: image.Rect(72, topY+202, 94, topY+220)},
-		{ID: WidgetPlaylistMisc, Bounds: image.Rect(101, topY+202, 123, topY+220)},
-		{ID: WidgetPlaylistList, Bounds: image.Rect(231, topY+202, 253, topY+220)},
-		{ID: WidgetPlaylistMiniPrev, Bounds: image.Rect(128, topY+216, 138, topY+226)},
-		{ID: WidgetPlaylistMiniPlay, Bounds: image.Rect(138, topY+216, 148, topY+226)},
-		{ID: WidgetPlaylistMiniPause, Bounds: image.Rect(148, topY+216, 158, topY+226)},
-		{ID: WidgetPlaylistMiniStop, Bounds: image.Rect(158, topY+216, 168, topY+226)},
-		{ID: WidgetPlaylistMiniNext, Bounds: image.Rect(168, topY+216, 178, topY+226)},
-		{ID: WidgetPlaylistMiniEject, Bounds: image.Rect(178, topY+216, 188, topY+226)},
-	}
+func appendPlaylistWidgets(dst []Widget, topY int, activeMenu playlistMenuKind) []Widget {
+	dst = append(dst,
+		Widget{ID: WidgetPlaylistShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
+		Widget{ID: WidgetPlaylistClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
+		Widget{ID: WidgetPlaylistScrollbar, Bounds: image.Rect(255, topY+20, 275, topY+194)},
+		Widget{ID: WidgetPlaylistAdd, Bounds: image.Rect(14, topY+202, 36, topY+220)},
+		Widget{ID: WidgetPlaylistRem, Bounds: image.Rect(43, topY+202, 65, topY+220)},
+		Widget{ID: WidgetPlaylistSel, Bounds: image.Rect(72, topY+202, 94, topY+220)},
+		Widget{ID: WidgetPlaylistMisc, Bounds: image.Rect(101, topY+202, 123, topY+220)},
+		Widget{ID: WidgetPlaylistList, Bounds: image.Rect(231, topY+202, 253, topY+220)},
+		Widget{ID: WidgetPlaylistMiniPrev, Bounds: image.Rect(128, topY+216, 138, topY+226)},
+		Widget{ID: WidgetPlaylistMiniPlay, Bounds: image.Rect(138, topY+216, 148, topY+226)},
+		Widget{ID: WidgetPlaylistMiniPause, Bounds: image.Rect(148, topY+216, 158, topY+226)},
+		Widget{ID: WidgetPlaylistMiniStop, Bounds: image.Rect(158, topY+216, 168, topY+226)},
+		Widget{ID: WidgetPlaylistMiniNext, Bounds: image.Rect(168, topY+216, 178, topY+226)},
+		Widget{ID: WidgetPlaylistMiniEject, Bounds: image.Rect(178, topY+216, 188, topY+226)},
+	)
 	for row := 0; row < VisiblePlaylistRows; row++ {
 		y := topY + 20 + row*PlaylistRowHeight
-		widgets = append(widgets, Widget{
+		dst = append(dst, Widget{
 			ID:     playlistRowWidgetIDs[row],
 			Bounds: image.Rect(12, y, 255, y+PlaylistRowHeight),
 		})
@@ -167,21 +168,29 @@ func playlistWidgetsAt(topY int, activeMenu playlistMenuKind) []Widget {
 					break
 				}
 				iy := topY + 202 - (i+1)*18
-				widgets = append(widgets, Widget{
+				dst = append(dst, Widget{
 					ID:     menuIDs[i],
 					Bounds: image.Rect(def.x, iy, def.x+22, iy+18),
 				})
 			}
 		}
 	}
-	return widgets
+	return dst
+}
+
+func playlistWidgetsAt(topY int, activeMenu playlistMenuKind) []Widget {
+	return appendPlaylistWidgets(make([]Widget, 0, 32), topY, activeMenu)
+}
+
+func appendPlaylistShadeWidgets(dst []Widget, topY int) []Widget {
+	return append(dst,
+		Widget{ID: WidgetPlaylistShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
+		Widget{ID: WidgetPlaylistClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
+	)
 }
 
 func playlistShadeWidgetsAt(topY int) []Widget {
-	return []Widget{
-		{ID: WidgetPlaylistShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
-		{ID: WidgetPlaylistClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
-	}
+	return appendPlaylistShadeWidgets(make([]Widget, 0, 2), topY)
 }
 
 func (g *Game) updatePlaylist(topY, cx, cy int, pressed bool) {
@@ -189,11 +198,14 @@ func (g *Game) updatePlaylist(topY, cx, cy int, pressed bool) {
 
 	// Prune out-of-range selection indices when the queue shrinks.
 	qLen := len(g.snap.Queue)
-	for idx := range g.plSelected {
-		if idx < 0 || idx >= qLen {
-			delete(g.plSelected, idx)
+	if len(g.plSelected) > 0 && qLen != g.lastPLQueueLen {
+		for idx := range g.plSelected {
+			if idx < 0 || idx >= qLen {
+				delete(g.plSelected, idx)
+			}
 		}
 	}
+	g.lastPLQueueLen = qLen
 
 	if !pressed {
 		g.plScrollDrag = false
@@ -628,8 +640,8 @@ func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
-	focused := g.focusedPanel == panelPlaylist && ebiten.IsFocused()
-	key, summary, _ := g.computePlaylistRenderKey(focused, time.Now())
+	focused := g.focusedPanel == panelPlaylist && g.windowFocused
+	key, summary, _ := g.computePlaylistRenderKey(focused, g.currentTime())
 
 	if g.plCacheImg == nil {
 		g.drawPlaylistContent(screen, topY, focused, summary)
@@ -823,7 +835,7 @@ func (g *Game) drawPlaylistShade(screen *ebiten.Image, topY int) {
 		return
 	}
 	style := g.view.PlaylistStyle()
-	focused := g.focusedPanel == panelPlaylist && ebiten.IsFocused()
+	focused := g.focusedPanel == panelPlaylist && g.windowFocused
 
 	g.drawSprite(screen, skin.PlaylistShadeBgLeft, image.Pt(0, topY))
 	for x := 25; x < 225; x += 25 {

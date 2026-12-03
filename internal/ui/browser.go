@@ -177,23 +177,29 @@ type browserPanel struct {
 
 	showArtModal bool
 
-	artPlaceholder    *ebiten.Image
-	artResults        chan artFetchResult
-	enrichResults     chan enrichFetchResult
-	queueColResults   chan collectionQueueResult
-	artTex            map[string]artTextures
-	artOrder          []string
-	artPending        map[string]bool
-	artFailed         map[string]string
-	knownThumbURL     map[string]string
-	enriched          map[string]bool
-	enrichPending     map[string]bool
-	enrichFailed      map[string]time.Time
-	sem               chan struct{}
-	artEpoch          uint64
-	browserCacheImg   *ebiten.Image
-	browserCacheValid bool
-	browserCacheKey   browserRenderKey
+	artPlaceholder     *ebiten.Image
+	artResults         chan artFetchResult
+	enrichResults      chan enrichFetchResult
+	queueColResults    chan collectionQueueResult
+	artTex             map[string]artTextures
+	artOrder           []string
+	artPending         map[string]bool
+	artFailed          map[string]string
+	knownThumbURL      map[string]string
+	enriched           map[string]bool
+	enrichPending      map[string]bool
+	enrichFailed       map[string]time.Time
+	sem                chan struct{}
+	artEpoch           uint64
+	lastArtTrackID     string
+	lastArtThumbURL    string
+	enrichDirty        bool
+	lastEnrichScan     time.Time
+	lastEnrichQueueLen int
+	lastEnrichHeadID   string
+	browserCacheImg    *ebiten.Image
+	browserCacheValid  bool
+	browserCacheKey    browserRenderKey
 }
 
 func (g *Game) ensureBrowserCache() {
@@ -220,6 +226,8 @@ func (g *Game) initBrowser() {
 	g.enriched = make(map[string]bool)
 	g.enrichPending = make(map[string]bool)
 	g.enrichFailed = make(map[string]time.Time)
+	g.enrichDirty = true
+	g.lastEnrichQueueLen = -1
 
 	if g.cat != nil {
 		debounce := catalog.DefaultDebounce
@@ -284,24 +292,45 @@ func (g *Game) updateBrowser() {
 	g.drainEnrichments()
 
 	if g.snap.Track.ID != "" {
-		g.maybeEnrichTrack(g.snap.Track)
-		g.requestArtwork(g.snap.Track)
+		if g.snap.Track.ID != g.lastArtTrackID || g.snap.Track.ThumbnailURL != g.lastArtThumbURL {
+			g.lastArtTrackID = g.snap.Track.ID
+			g.lastArtThumbURL = g.snap.Track.ThumbnailURL
+			g.maybeEnrichTrack(g.snap.Track)
+			g.requestArtwork(g.snap.Track)
+		}
 		if g.showArtModal {
 			g.ensureNowPlayingTexture(g.snap.Track)
 		}
+	} else {
+		g.lastArtTrackID = ""
+		g.lastArtThumbURL = ""
 	}
-	g.enrichQueue()
+	qLen := len(g.snap.Queue)
+	qHead := ""
+	if qLen > 0 {
+		qHead = g.snap.Queue[0].ID
+	}
+	if qLen != g.lastEnrichQueueLen || qHead != g.lastEnrichHeadID {
+		g.lastEnrichQueueLen = qLen
+		g.lastEnrichHeadID = qHead
+		g.enrichDirty = true
+	}
+	if g.enrichDirty || (len(g.enrichFailed) > 0 && g.currentTime().Sub(g.lastEnrichScan) >= enrichRetryCooldown) {
+		g.enrichQueue()
+	}
 
 	g.drainArtwork()
 
-	_, wheelY := ebiten.Wheel()
-	if wheelY != 0 && g.browserMode && !g.hidePL && !g.showSettings {
-		cx, cy := ebiten.CursorPosition()
-		if image.Pt(cx, cy).In(offsetRect(ResultListBounds, g.browserDeltaY())) {
-			if wheelY > 0 {
-				g.scrollResults(-1)
-			} else {
-				g.scrollResults(1)
+	if g.browserMode && !g.hidePL && !g.showSettings {
+		_, wheelY := ebiten.Wheel()
+		if wheelY != 0 {
+			cx, cy := ebiten.CursorPosition()
+			if image.Pt(cx, cy).In(offsetRect(ResultListBounds, g.browserDeltaY())) {
+				if wheelY > 0 {
+					g.scrollResults(-1)
+				} else {
+					g.scrollResults(1)
+				}
 			}
 		}
 	}
@@ -371,8 +400,9 @@ func (g *Game) drainEnrichments() {
 		select {
 		case res := <-g.enrichResults:
 			delete(g.enrichPending, res.videoID)
+			g.enrichDirty = true
 			if res.err != nil {
-				g.enrichFailed[res.videoID] = time.Now()
+				g.enrichFailed[res.videoID] = g.currentTime()
 				continue
 			}
 			delete(g.enrichFailed, res.videoID)
@@ -481,6 +511,8 @@ func deallocateArtTextures(tex artTextures) {
 }
 
 func (g *Game) enrichQueue() {
+	g.lastEnrichScan = g.currentTime()
+	g.enrichDirty = false
 	if g.cat == nil || g.ctrl == nil || len(g.snap.Queue) == 0 {
 		return
 	}
@@ -510,7 +542,7 @@ func (g *Game) maybeEnrichTrack(tr model.Track) {
 	if g.enriched[vid] || g.enrichPending[vid] {
 		return
 	}
-	if failedAt, failed := g.enrichFailed[vid]; failed && time.Since(failedAt) < enrichRetryCooldown {
+	if failedAt, failed := g.enrichFailed[vid]; failed && g.currentTime().Sub(failedAt) < enrichRetryCooldown {
 		return
 	}
 	g.enrichPending[vid] = true

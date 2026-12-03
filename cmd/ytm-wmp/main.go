@@ -211,6 +211,9 @@ func run() error {
 		ui.WithEQPath(userConfigPath("eq.json")),
 		ui.WithPlaylistPath(userConfigPath("playlist.m3u")),
 		ui.WithIME(true),
+		ui.WithWindowStatePoller(func() (bool, bool) {
+			return ebiten.IsFocused(), ebiten.IsWindowMinimized()
+		}),
 		ui.WithToolStatus(ytdlpStatus, ffmpegStatus),
 		ui.WithToolChecker(checkToolStatus),
 		ui.WithToolApplier(func(ytPath, ffPath string) {
@@ -254,6 +257,7 @@ func run() error {
 	ebiten.SetWindowTitle("ytm-wmp")
 	ebiten.SetWindowSize(winW, winH)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)
+	ebiten.SetScreenClearedEveryFrame(false)
 	if err := ebiten.RunGame(game); err != nil {
 		return fmt.Errorf("run game: %w", err)
 	}

@@ -491,27 +491,31 @@ func (g *Game) handleSettingsKeys() bool {
 	return true
 }
 
+func appendSettingsWidgets(dst []Widget, dy int) []Widget {
+	return append(dst,
+		Widget{ID: WidgetSettingsSkinPick, Bounds: offsetRect(SettingsSkinPickBounds, dy)},
+		Widget{ID: WidgetSettingsSkinDev, Bounds: offsetRect(SettingsSkinDevBounds, dy)},
+		Widget{ID: WidgetSettingsScale, Bounds: offsetRect(SettingsScaleBounds, dy)},
+		Widget{ID: WidgetSettingsBuffer, Bounds: offsetRect(SettingsBufferBounds, dy)},
+		Widget{ID: WidgetSettingsCacheEdit, Bounds: offsetRect(SettingsCacheEditBounds, dy)},
+		Widget{ID: WidgetSettingsCacheMax, Bounds: offsetRect(SettingsCacheMaxBounds, dy)},
+		Widget{ID: WidgetSettingsCachePrune, Bounds: offsetRect(SettingsCachePruneBounds, dy)},
+		Widget{ID: WidgetSettingsCacheClear, Bounds: offsetRect(SettingsCacheClearBounds, dy)},
+		Widget{ID: WidgetSettingsYTDLPEdit, Bounds: offsetRect(SettingsYTDLPEditBounds, dy)},
+		Widget{ID: WidgetSettingsYTDLPClr, Bounds: offsetRect(SettingsYTDLPClrBounds, dy)},
+		Widget{ID: WidgetSettingsFFmpegEdit, Bounds: offsetRect(SettingsFFmpegEditBounds, dy)},
+		Widget{ID: WidgetSettingsFFmpegClr, Bounds: offsetRect(SettingsFFmpegClrBounds, dy)},
+		Widget{ID: WidgetSettingsInlineInput, Bounds: offsetRect(SettingsInlineInputBounds, dy)},
+		Widget{ID: WidgetSettingsInlineApply, Bounds: offsetRect(SettingsInlineApplyBounds, dy)},
+		Widget{ID: WidgetSettingsInlinePaste, Bounds: offsetRect(SettingsInlinePasteBounds, dy)},
+		Widget{ID: WidgetSettingsInlineCancel, Bounds: offsetRect(SettingsInlineCancelBounds, dy)},
+		Widget{ID: WidgetSettingsRecheck, Bounds: offsetRect(SettingsRecheckBounds, dy)},
+		Widget{ID: WidgetSettingsClose, Bounds: offsetRect(SettingsCloseBounds, dy)},
+	)
+}
+
 func settingsWidgetsAt(dy int) []Widget {
-	return []Widget{
-		{ID: WidgetSettingsSkinPick, Bounds: offsetRect(SettingsSkinPickBounds, dy)},
-		{ID: WidgetSettingsSkinDev, Bounds: offsetRect(SettingsSkinDevBounds, dy)},
-		{ID: WidgetSettingsScale, Bounds: offsetRect(SettingsScaleBounds, dy)},
-		{ID: WidgetSettingsBuffer, Bounds: offsetRect(SettingsBufferBounds, dy)},
-		{ID: WidgetSettingsCacheEdit, Bounds: offsetRect(SettingsCacheEditBounds, dy)},
-		{ID: WidgetSettingsCacheMax, Bounds: offsetRect(SettingsCacheMaxBounds, dy)},
-		{ID: WidgetSettingsCachePrune, Bounds: offsetRect(SettingsCachePruneBounds, dy)},
-		{ID: WidgetSettingsCacheClear, Bounds: offsetRect(SettingsCacheClearBounds, dy)},
-		{ID: WidgetSettingsYTDLPEdit, Bounds: offsetRect(SettingsYTDLPEditBounds, dy)},
-		{ID: WidgetSettingsYTDLPClr, Bounds: offsetRect(SettingsYTDLPClrBounds, dy)},
-		{ID: WidgetSettingsFFmpegEdit, Bounds: offsetRect(SettingsFFmpegEditBounds, dy)},
-		{ID: WidgetSettingsFFmpegClr, Bounds: offsetRect(SettingsFFmpegClrBounds, dy)},
-		{ID: WidgetSettingsInlineInput, Bounds: offsetRect(SettingsInlineInputBounds, dy)},
-		{ID: WidgetSettingsInlineApply, Bounds: offsetRect(SettingsInlineApplyBounds, dy)},
-		{ID: WidgetSettingsInlinePaste, Bounds: offsetRect(SettingsInlinePasteBounds, dy)},
-		{ID: WidgetSettingsInlineCancel, Bounds: offsetRect(SettingsInlineCancelBounds, dy)},
-		{ID: WidgetSettingsRecheck, Bounds: offsetRect(SettingsRecheckBounds, dy)},
-		{ID: WidgetSettingsClose, Bounds: offsetRect(SettingsCloseBounds, dy)},
-	}
+	return appendSettingsWidgets(make([]Widget, 0, 18), dy)
 }
 
 func (g *Game) onSettingsClick(id string) bool {

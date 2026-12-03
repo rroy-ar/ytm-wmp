@@ -152,17 +152,21 @@ func (g *Game) toastLayout(t toastItem) (box, dismissRect, actionRect image.Rect
 	return box, dismissRect, actionRect, lines
 }
 
-func (g *Game) toastWidgets() []Widget {
+func (g *Game) appendToastWidgets(dst []Widget) []Widget {
 	t, ok := g.activeToast()
 	if !ok {
-		return nil
+		return dst
 	}
 	_, dismissRect, actionRect, _ := g.toastLayout(t)
-	widgets := []Widget{{ID: WidgetToastDismiss, Bounds: dismissRect}}
+	dst = append(dst, Widget{ID: WidgetToastDismiss, Bounds: dismissRect})
 	if !actionRect.Empty() {
-		widgets = append(widgets, Widget{ID: WidgetToastAction, Bounds: actionRect})
+		dst = append(dst, Widget{ID: WidgetToastAction, Bounds: actionRect})
 	}
-	return widgets
+	return dst
+}
+
+func (g *Game) toastWidgets() []Widget {
+	return g.appendToastWidgets(nil)
 }
 
 func (g *Game) onToastClick(id string) bool {

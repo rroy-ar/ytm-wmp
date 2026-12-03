@@ -325,19 +325,17 @@ func offsetRect(r image.Rectangle, dy int) image.Rectangle {
 	return r.Add(image.Pt(0, dy))
 }
 
-func (g *Game) browserWidgetsAt(plTop int) []Widget {
+func (g *Game) appendBrowserWidgets(dst []Widget, plTop int) []Widget {
 	dy := plTop - MainWindowHeight
-	out := make([]Widget, 0, len(browserWidgets)+4)
-	out = append(out,
+	dst = append(dst,
 		Widget{ID: WidgetBrowserSettings, Bounds: offsetRect(BrowserSettingsBounds, dy)},
 		Widget{ID: WidgetBrowserModePL, Bounds: offsetRect(BrowserModePLBounds, dy)},
 	)
 	if g.showSettings {
-		out = append(out, settingsWidgetsAt(dy)...)
-		return out
+		return appendSettingsWidgets(dst, dy)
 	}
 
-	out = append(out,
+	dst = append(dst,
 		Widget{ID: WidgetNowPlayingArt, Bounds: offsetRect(NowPlayingArtBounds, dy)},
 		Widget{ID: WidgetBrowserTabSongs, Bounds: offsetRect(BrowserTabSongsBounds, dy)},
 		Widget{ID: WidgetBrowserTabPlaylist, Bounds: offsetRect(BrowserTabPLBounds, dy)},
@@ -348,20 +346,20 @@ func (g *Game) browserWidgetsAt(plTop int) []Widget {
 
 	switch {
 	case len(g.detailStack) > 0:
-		out = append(out, Widget{ID: WidgetDetailBack, Bounds: offsetRect(DetailBackBounds, dy)})
+		dst = append(dst, Widget{ID: WidgetDetailBack, Bounds: offsetRect(DetailBackBounds, dy)})
 		cur := g.detailStack[len(g.detailStack)-1]
 		if cur.detail.Collection.Kind == catalog.CollectionArtist && len(cur.detail.Albums) > 0 {
-			out = append(out, Widget{ID: WidgetDetailModeToggle, Bounds: offsetRect(DetailModeBounds, dy)})
+			dst = append(dst, Widget{ID: WidgetDetailModeToggle, Bounds: offsetRect(DetailModeBounds, dy)})
 		}
 	case g.activeTab == browserTabQueue:
-		out = append(out,
+		dst = append(dst,
 			Widget{ID: WidgetQueueMoveUp, Bounds: offsetRect(QueueMoveUpBounds, dy)},
 			Widget{ID: WidgetQueueMoveDown, Bounds: offsetRect(QueueMoveDownBounds, dy)},
 			Widget{ID: WidgetQueueRemove, Bounds: offsetRect(QueueRemoveBounds, dy)},
 			Widget{ID: WidgetQueueClear, Bounds: offsetRect(QueueClearBounds, dy)},
 		)
 	default:
-		out = append(out,
+		dst = append(dst,
 			Widget{ID: WidgetSearchInput, Bounds: offsetRect(SearchInputBounds, dy)},
 			Widget{ID: WidgetSearchSubmit, Bounds: offsetRect(SearchSubmitBounds, dy)},
 			Widget{ID: WidgetSearchClear, Bounds: offsetRect(SearchClearBounds, dy)},
@@ -369,13 +367,17 @@ func (g *Game) browserWidgetsAt(plTop int) []Widget {
 	}
 
 	for i, rw := range resultRowWidgets {
-		out = append(out, Widget{ID: rw, Bounds: offsetRect(resultRowBounds(i), dy)})
+		dst = append(dst, Widget{ID: rw, Bounds: offsetRect(resultRowBounds(i), dy)})
 	}
-	out = append(out,
+	dst = append(dst,
 		Widget{ID: WidgetBrowserPlay, Bounds: offsetRect(BrowserPlayBounds, dy)},
 		Widget{ID: WidgetBrowserQueue, Bounds: offsetRect(BrowserQueueBounds, dy)},
 		Widget{ID: WidgetBrowserImportAll, Bounds: offsetRect(BrowserImportAllBounds, dy)},
 		Widget{ID: WidgetBrowserAutoplay, Bounds: offsetRect(BrowserAutoplayBounds, dy)},
 	)
-	return out
+	return dst
+}
+
+func (g *Game) browserWidgetsAt(plTop int) []Widget {
+	return g.appendBrowserWidgets(make([]Widget, 0, len(browserWidgets)+4), plTop)
 }

@@ -131,11 +131,11 @@ func (g *Game) loadEQ() {
 
 func (g *Game) markEQDirty() {
 	g.eqDirty = true
-	g.eqSaveAt = time.Now().Add(500 * time.Millisecond)
+	g.eqSaveAt = g.currentTime().Add(500 * time.Millisecond)
 }
 
 func (g *Game) maybeSaveEQ() {
-	if !g.eqDirty || g.eqPath == "" || time.Now().Before(g.eqSaveAt) {
+	if !g.eqDirty || g.eqPath == "" || g.currentTime().Before(g.eqSaveAt) {
 		return
 	}
 	g.saveEQNow()
@@ -172,34 +172,42 @@ func clampEQVal(v float64) float64 {
 	return v
 }
 
-func eqWidgetsAt(topY int) []Widget {
-	widgets := []Widget{
-		{ID: WidgetEQShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
-		{ID: WidgetEQClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
-		{ID: WidgetEQOn, Bounds: image.Rect(14, topY+18, 40, topY+30)},
-		{ID: WidgetEQAuto, Bounds: image.Rect(40, topY+18, 72, topY+30)},
-		{ID: WidgetEQPresets, Bounds: image.Rect(217, topY+18, 261, topY+30)},
-		{ID: WidgetEQPlus12, Bounds: image.Rect(45, topY+36, 67, topY+44)},
-		{ID: WidgetEQZero, Bounds: image.Rect(45, topY+64, 67, topY+72)},
-		{ID: WidgetEQMinus12, Bounds: image.Rect(45, topY+95, 67, topY+103)},
-		{ID: WidgetEQPreamp, Bounds: image.Rect(21, topY+38, 35, topY+101)},
-	}
+func appendEQWidgets(dst []Widget, topY int) []Widget {
+	dst = append(dst,
+		Widget{ID: WidgetEQShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
+		Widget{ID: WidgetEQClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
+		Widget{ID: WidgetEQOn, Bounds: image.Rect(14, topY+18, 40, topY+30)},
+		Widget{ID: WidgetEQAuto, Bounds: image.Rect(40, topY+18, 72, topY+30)},
+		Widget{ID: WidgetEQPresets, Bounds: image.Rect(217, topY+18, 261, topY+30)},
+		Widget{ID: WidgetEQPlus12, Bounds: image.Rect(45, topY+36, 67, topY+44)},
+		Widget{ID: WidgetEQZero, Bounds: image.Rect(45, topY+64, 67, topY+72)},
+		Widget{ID: WidgetEQMinus12, Bounds: image.Rect(45, topY+95, 67, topY+103)},
+		Widget{ID: WidgetEQPreamp, Bounds: image.Rect(21, topY+38, 35, topY+101)},
+	)
 	for i, x := range eqBandXOffsets {
-		widgets = append(widgets, Widget{
+		dst = append(dst, Widget{
 			ID:     eqBandWidgetIDs[i],
 			Bounds: image.Rect(x, topY+38, x+14, topY+101),
 		})
 	}
-	return widgets
+	return dst
+}
+
+func eqWidgetsAt(topY int) []Widget {
+	return appendEQWidgets(make([]Widget, 0, 19), topY)
+}
+
+func appendEQShadeWidgets(dst []Widget, topY int) []Widget {
+	return append(dst,
+		Widget{ID: WidgetEQShadeVol, Bounds: image.Rect(61, topY+4, 158, topY+11)},
+		Widget{ID: WidgetEQShadeBal, Bounds: image.Rect(164, topY+4, 206, topY+11)},
+		Widget{ID: WidgetEQShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
+		Widget{ID: WidgetEQClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
+	)
 }
 
 func eqShadeWidgetsAt(topY int) []Widget {
-	return []Widget{
-		{ID: WidgetEQShadeVol, Bounds: image.Rect(61, topY+4, 158, topY+11)},
-		{ID: WidgetEQShadeBal, Bounds: image.Rect(164, topY+4, 206, topY+11)},
-		{ID: WidgetEQShade, Bounds: image.Rect(254, topY+3, 263, topY+12)},
-		{ID: WidgetEQClose, Bounds: image.Rect(264, topY+3, 273, topY+12)},
-	}
+	return appendEQShadeWidgets(make([]Widget, 0, 4), topY)
 }
 
 func (g *Game) updateEQShadeDrag(cx int, pressed bool) {
@@ -365,7 +373,7 @@ func (g *Game) drawEQ(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
-	focused := g.focusedPanel == panelEQ && ebiten.IsFocused()
+	focused := g.focusedPanel == panelEQ && g.windowFocused
 	if g.eqCacheImg == nil {
 		g.drawEQContent(screen, topY, focused)
 		return
@@ -486,7 +494,7 @@ func (g *Game) drawEQShade(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
-	focused := g.focusedPanel == panelEQ && ebiten.IsFocused()
+	focused := g.focusedPanel == panelEQ && g.windowFocused
 	volFrac := clampUnit(g.snap.Volume)
 	volThumbX := 61 + int(math.Round(volFrac*float64(97-3)))
 	balFrac := clampUnit((g.balance + 1.0) / 2.0)

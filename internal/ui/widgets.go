@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
@@ -253,23 +254,37 @@ func drawBitmapString(dst *ebiten.Image, view *skinview.View, face text.Face, s 
 	}
 }
 
-func drawMarquee(dst *ebiten.Image, view *skinview.View, face text.Face, msg string, tick uint64) {
+func marqueeScrollPxForStep(msg string, step uint64) int {
+	if msg == "" {
+		return 0
+	}
+	runes := utf8.RuneCountInString(msg)
+	if runes <= marqueeMaxChars {
+		return 0
+	}
+	loopWidth := (runes + utf8.RuneCountInString(marqueeSeparator)) * 5
+	if loopWidth <= 0 {
+		return 0
+	}
+	return int(step) % loopWidth
+}
+
+func drawMarqueeAt(dst *ebiten.Image, view *skinview.View, face text.Face, msg string, scrollPx int) {
 	if msg == "" {
 		return
 	}
 	clipRect := image.Rect(111, 27, 265, 33)
-	runes := []rune(msg)
-	if len(runes) <= marqueeMaxChars {
+	if utf8.RuneCountInString(msg) <= marqueeMaxChars {
 		drawBitmapString(dst, view, face, msg, clipRect, 0, color.RGBA{0xc4, 0xcf, 0xde, 0xff})
 		return
 	}
 	looped := msg + marqueeSeparator + msg
-	loopWidth := (len(runes) + len([]rune(marqueeSeparator))) * 5
-	scrollPx := 0
-	if loopWidth > 0 {
-		scrollPx = int(tick/marqueeStepFrames) % loopWidth
-	}
 	drawBitmapString(dst, view, face, looped, clipRect, scrollPx, color.RGBA{0xc4, 0xcf, 0xde, 0xff})
+}
+
+func drawMarquee(dst *ebiten.Image, view *skinview.View, face text.Face, msg string, tick uint64) {
+	scrollPx := marqueeScrollPxForStep(msg, tick/marqueeStepFrames)
+	drawMarqueeAt(dst, view, face, msg, scrollPx)
 }
 
 func drawTimeDisplay(dst *ebiten.Image, view *skinview.View, pos, dur time.Duration, state playback.State, remaining bool, blinkOff bool) {

@@ -100,54 +100,57 @@ type collectionQueueResult struct {
 }
 
 type browserRenderKey struct {
-	showSettings   bool
-	showArtModal   bool
-	activeTab      browserTab
-	searchQuery    string
-	searchFocused  bool
-	searchCaret    int
-	searchPreedit  string
-	caretBlinkOn   bool
-	searchStatus   string
-	selectedResult int
-	scrollOffset   int
-	queueSelected  int
-	queueScroll    int
-	detailDepth    int
-	detailShowAlb  bool
-	detailSelected int
-	detailScroll   int
-	detailTitle    string
-	listHash       uint64
-	state          playback.State
-	queueIdx       int
-	queueLen       int
-	trackID        string
-	trackTitle     string
-	trackArtist    string
-	posSec         int
-	durSec         int
-	autoplay       bool
-	artEpoch       uint64
-	pressedWidget  string
-	skinName       string
-	skinPath       string
-	scale          float64
-	bufferMs       int
-	cacheDir       string
-	cacheMaxMB     int
-	cacheFiles     int
-	cacheBytes     int64
-	ytStatusOK     bool
-	ytStatusVer    string
-	ytStatusPath   string
-	ffStatusOK     bool
-	ffStatusVer    string
-	ffStatusPath   string
-	toolChecking   bool
-	editTarget     settingsEditTarget
-	editText       string
-	editCaret      int
+	showSettings    bool
+	showArtModal    bool
+	activeTab       browserTab
+	searchQuery     string
+	searchFocused   bool
+	searchCaret     int
+	searchPreedit   string
+	caretBlinkOn    bool
+	searchStatus    string
+	selectedResult  int
+	scrollOffset    int
+	queueSelected   int
+	queueScroll     int
+	queueDragActive bool
+	queueDragFrom   int
+	queueDragTarget int
+	detailDepth     int
+	detailShowAlb   bool
+	detailSelected  int
+	detailScroll    int
+	detailTitle     string
+	listHash        uint64
+	state           playback.State
+	queueIdx        int
+	queueLen        int
+	trackID         string
+	trackTitle      string
+	trackArtist     string
+	posSec          int
+	durSec          int
+	autoplay        bool
+	artEpoch        uint64
+	pressedWidget   string
+	skinName        string
+	skinPath        string
+	scale           float64
+	bufferMs        int
+	cacheDir        string
+	cacheMaxMB      int
+	cacheFiles      int
+	cacheBytes      int64
+	ytStatusOK      bool
+	ytStatusVer     string
+	ytStatusPath    string
+	ffStatusOK      bool
+	ffStatusVer     string
+	ffStatusPath    string
+	toolChecking    bool
+	editTarget      settingsEditTarget
+	editText        string
+	editCaret       int
 }
 
 type browserPanel struct {
@@ -172,8 +175,16 @@ type browserPanel struct {
 
 	detailStack []detailFrame
 
-	queueSelected int
-	queueScroll   int
+	queueSelected       int
+	queueScroll         int
+	queueDragArmed      bool
+	queueDragActive     bool
+	queueDragCanceled   bool
+	queueDragFrom       int
+	queueDragPressY     int
+	queueDragTarget     int
+	queueDragQueueLen   int
+	queueDragScrollTick int
 
 	showArtModal bool
 
@@ -228,6 +239,8 @@ func (g *Game) initBrowser() {
 	g.enrichFailed = make(map[string]time.Time)
 	g.enrichDirty = true
 	g.lastEnrichQueueLen = -1
+	g.queueDragFrom = -1
+	g.queueDragTarget = -1
 
 	if g.cat != nil {
 		debounce := catalog.DefaultDebounce
@@ -897,6 +910,7 @@ func (g *Game) switchBrowserTab(tab browserTab) {
 		g.searchStatus = "Tab needs InnerTube"
 		return
 	}
+	g.clearBrowserQueueDrag()
 	g.showSettings = false
 	g.detailStack = nil
 	g.activeTab = tab
@@ -1063,6 +1077,167 @@ func (g *Game) onBrowserClick(id string) bool {
 			return true
 		}
 	}
+	return false
+}
+
+func browserRowIndexForWidget(id string) (int, bool) {
+	for row, rowID := range resultRowWidgets {
+		if id == rowID {
+			return row, true
+		}
+	}
+	return -1, false
+}
+
+func browserQueueDropTarget(dy, cy, scroll, qLen int) int {
+	if qLen <= 0 {
+		return 0
+	}
+	relY := cy - (ResultListBounds.Min.Y + dy)
+	rowSlot := 0
+	if relY > 0 {
+		rowSlot = (relY + ResultRowHeight/2) / ResultRowHeight
+	}
+	if rowSlot > VisibleResultRows {
+		rowSlot = VisibleResultRows
+	}
+	target := scroll + rowSlot
+	if target < 0 {
+		return 0
+	}
+	if target > qLen {
+		return qLen
+	}
+	return target
+}
+
+func (g *Game) clearBrowserQueueDrag() {
+	g.queueDragArmed = false
+	g.queueDragActive = false
+	g.queueDragFrom = -1
+	g.queueDragPressY = 0
+	g.queueDragTarget = -1
+	g.queueDragQueueLen = 0
+	g.queueDragScrollTick = 0
+}
+
+func (g *Game) cancelBrowserQueueDrag() bool {
+	if !g.queueDragArmed && !g.queueDragActive {
+		return false
+	}
+	if g.pointer.Pressed() {
+		g.queueDragCanceled = true
+	}
+	g.clearBrowserQueueDrag()
+	return true
+}
+
+func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) bool {
+	if g.showSettings || g.showArtModal || len(g.detailStack) > 0 || g.activeTab != browserTabQueue {
+		if !pressed {
+			g.queueDragCanceled = false
+		}
+		g.clearBrowserQueueDrag()
+		return false
+	}
+
+	if !pressed {
+		if g.queueDragCanceled {
+			g.queueDragCanceled = false
+			g.clearBrowserQueueDrag()
+			return true
+		}
+		if g.queueDragActive {
+			if len(g.snap.Queue) == g.queueDragQueueLen && g.queueDragFrom >= 0 && g.queueDragFrom < len(g.snap.Queue) {
+				to, changed := singleTrackDropTarget(g.queueDragFrom, g.queueDragTarget, len(g.snap.Queue))
+				if changed && g.ctrl != nil {
+					g.ctrl.Send(playback.MoveTrack{From: g.queueDragFrom, To: to})
+					g.queueSelected = to
+				}
+			}
+			g.clearBrowserQueueDrag()
+			return true
+		}
+		if g.queueDragArmed {
+			g.clearBrowserQueueDrag()
+		}
+		return false
+	}
+
+	if g.queueDragCanceled {
+		return false
+	}
+	if !g.windowFocused {
+		if g.queueDragArmed || g.queueDragActive {
+			g.clearBrowserQueueDrag()
+		}
+		return false
+	}
+
+	if justPressed && !g.queueDragArmed && !g.queueDragActive {
+		if len(g.snap.Queue) > 1 {
+			if row, ok := browserRowIndexForWidget(g.pointer.Active()); ok {
+				idx := g.queueScroll + row
+				if idx >= 0 && idx < len(g.snap.Queue) {
+					g.queueDragArmed = true
+					g.queueDragFrom = idx
+					g.queueDragPressY = cy
+					g.queueDragQueueLen = len(g.snap.Queue)
+					g.queueDragTarget = -1
+					g.queueDragScrollTick = 0
+				}
+			}
+		}
+		return false
+	}
+
+	if !g.queueDragArmed && !g.queueDragActive {
+		return false
+	}
+	if len(g.snap.Queue) != g.queueDragQueueLen {
+		g.clearBrowserQueueDrag()
+		return false
+	}
+
+	if !g.queueDragActive {
+		if absInt(cy-g.queueDragPressY) < plDragThresholdPx {
+			return false
+		}
+		g.queueDragActive = true
+		g.queueSelected = g.queueDragFrom
+	}
+
+	if len(g.snap.Queue) > VisibleResultRows {
+		maxScroll := len(g.snap.Queue) - VisibleResultRows
+		listTop := ResultListBounds.Min.Y + dy
+		listBottom := ResultListBounds.Max.Y + dy
+		switch {
+		case cy < listTop+ResultRowHeight/2 && g.queueScroll > 0:
+			cadence := plDragAutoScrollTicks
+			if cy < listTop {
+				cadence = plDragFastScrollTicks
+			}
+			g.queueDragScrollTick++
+			if g.queueDragScrollTick >= cadence {
+				g.queueDragScrollTick = 0
+				g.scrollResults(-1)
+			}
+		case cy > listBottom-ResultRowHeight/2 && g.queueScroll < maxScroll:
+			cadence := plDragAutoScrollTicks
+			if cy > listBottom {
+				cadence = plDragFastScrollTicks
+			}
+			g.queueDragScrollTick++
+			if g.queueDragScrollTick >= cadence {
+				g.queueDragScrollTick = 0
+				g.scrollResults(1)
+			}
+		default:
+			g.queueDragScrollTick = 0
+		}
+	}
+
+	g.queueDragTarget = browserQueueDropTarget(dy, cy, g.queueScroll, len(g.snap.Queue))
 	return false
 }
 
@@ -1498,36 +1673,45 @@ func (g *Game) computeBrowserRenderKey() browserRenderKey {
 	}
 
 	caretBlink := g.searchFocused && !g.showArtModal && (g.tick/20)%2 == 0
+	queueDragFrom := -1
+	queueDragTarget := -1
+	if g.queueDragActive {
+		queueDragFrom = g.queueDragFrom
+		queueDragTarget = g.queueDragTarget
+	}
 	return browserRenderKey{
-		showArtModal:   g.showArtModal,
-		activeTab:      g.activeTab,
-		searchQuery:    g.searchQuery,
-		searchFocused:  g.searchFocused,
-		searchCaret:    g.searchField.Caret(),
-		searchPreedit:  g.searchField.Preedit(),
-		caretBlinkOn:   caretBlink,
-		searchStatus:   g.searchStatus,
-		selectedResult: g.selectedResult,
-		scrollOffset:   g.scrollOffset,
-		queueSelected:  g.queueSelected,
-		queueScroll:    g.queueScroll,
-		detailDepth:    len(g.detailStack),
-		detailShowAlb:  detailShowAlb,
-		detailSelected: detailSelected,
-		detailScroll:   detailScroll,
-		detailTitle:    detailTitle,
-		listHash:       lh,
-		state:          snap.State,
-		queueIdx:       snap.Index,
-		queueLen:       len(snap.Queue),
-		trackID:        snap.Track.ID,
-		trackTitle:     snap.Track.Title,
-		trackArtist:    snap.Track.Artist,
-		posSec:         int(snap.Position.Round(time.Second).Seconds()),
-		durSec:         int(snap.Duration.Round(time.Second).Seconds()),
-		autoplay:       snap.Autoplay,
-		artEpoch:       g.artEpoch,
-		pressedWidget:  pressedWidget,
+		showArtModal:    g.showArtModal,
+		activeTab:       g.activeTab,
+		searchQuery:     g.searchQuery,
+		searchFocused:   g.searchFocused,
+		searchCaret:     g.searchField.Caret(),
+		searchPreedit:   g.searchField.Preedit(),
+		caretBlinkOn:    caretBlink,
+		searchStatus:    g.searchStatus,
+		selectedResult:  g.selectedResult,
+		scrollOffset:    g.scrollOffset,
+		queueSelected:   g.queueSelected,
+		queueScroll:     g.queueScroll,
+		queueDragActive: g.queueDragActive,
+		queueDragFrom:   queueDragFrom,
+		queueDragTarget: queueDragTarget,
+		detailDepth:     len(g.detailStack),
+		detailShowAlb:   detailShowAlb,
+		detailSelected:  detailSelected,
+		detailScroll:    detailScroll,
+		detailTitle:     detailTitle,
+		listHash:        lh,
+		state:           snap.State,
+		queueIdx:        snap.Index,
+		queueLen:        len(snap.Queue),
+		trackID:         snap.Track.ID,
+		trackTitle:      snap.Track.Title,
+		trackArtist:     snap.Track.Artist,
+		posSec:          int(snap.Position.Round(time.Second).Seconds()),
+		durSec:          int(snap.Duration.Round(time.Second).Seconds()),
+		autoplay:        snap.Autoplay,
+		artEpoch:        g.artEpoch,
+		pressedWidget:   pressedWidget,
 	}
 }
 
@@ -1648,6 +1832,29 @@ func (g *Game) drawBrowserContent(screen *ebiten.Image, dy int) {
 		}
 	case g.activeTab == browserTabQueue:
 		g.drawTrackRows(screen, listRect, snap.Queue, g.queueScroll, g.queueSelected, snap.Index, "Queue is empty")
+		if g.queueDragActive {
+			if g.queueDragFrom >= g.queueScroll && g.queueDragFrom < g.queueScroll+VisibleResultRows {
+				row := g.queueDragFrom - g.queueScroll
+				rowY := listRect.Min.Y + row*ResultRowHeight
+				vector.StrokeRect(screen, float32(listRect.Min.X)+1.5, float32(rowY)+0.5, float32(listRect.Dx()-3), float32(ResultRowHeight-1), 1, colFocusBorder, false)
+			}
+			if _, changed := singleTrackDropTarget(g.queueDragFrom, g.queueDragTarget, len(snap.Queue)); changed {
+				slotRow := g.queueDragTarget - g.queueScroll
+				if slotRow >= 0 && slotRow <= VisibleResultRows {
+					lineY := listRect.Min.Y + slotRow*ResultRowHeight
+					if lineY < listRect.Min.Y+1 {
+						lineY = listRect.Min.Y + 1
+					} else if lineY > listRect.Max.Y-2 {
+						lineY = listRect.Max.Y - 2
+					}
+					x := float32(listRect.Min.X + 1)
+					w := float32(listRect.Dx() - 2)
+					vector.DrawFilledRect(screen, x, float32(lineY-1), w, 2, colFocusBorder, false)
+					vector.DrawFilledRect(screen, x, float32(lineY-2), 2, 4, colFocusBorder, false)
+					vector.DrawFilledRect(screen, float32(listRect.Max.X-3), float32(lineY-2), 2, 4, colFocusBorder, false)
+				}
+			}
+		}
 	case len(g.collections) > 0:
 		g.drawCollectionRows(screen, listRect, g.collections, g.scrollOffset, g.selectedResult, "No results")
 	case len(g.results) == 0:

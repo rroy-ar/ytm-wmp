@@ -112,6 +112,8 @@ func (g *Game) initSettings() {
 }
 
 func (g *Game) openSettings() {
+	g.clearBrowserQueueDrag()
+	g.clearPlaylistDrag()
 	g.hidePL = false
 	g.shadePL = false
 	g.browserMode = true

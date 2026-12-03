@@ -540,13 +540,18 @@ func (g *Game) Update() error {
 			g.clearPlaylistDrag()
 			g.plDragCanceled = false
 			g.ensureBrowserCache()
+			suppressClick = g.updateBrowserQueueDrag(dy, cursorY, mousePressed, justPressed)
 		} else {
+			g.clearBrowserQueueDrag()
+			g.queueDragCanceled = false
 			g.ensurePlaylistCache()
 			suppressClick = g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed, justPressed)
 		}
 	} else {
 		g.clearPlaylistDrag()
 		g.plDragCanceled = false
+		g.clearBrowserQueueDrag()
+		g.queueDragCanceled = false
 	}
 
 	if clicked != "" && !suppressClick {
@@ -1416,6 +1421,9 @@ func (g *Game) handleKeys() {
 		return
 	}
 	if g.browserMode && !g.hidePL && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		if g.cancelBrowserQueueDrag() {
+			return
+		}
 		g.closeCatalog()
 		return
 	}

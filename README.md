@@ -219,7 +219,7 @@ go run ./cmd/ytmctl artwork 0wRYvsfhsR8
 
 - **Main Window**: Transport buttons (`Prev`, `Play`, `Pause`, `Stop`, `Next`, `Eject` to open search), click time display to toggle elapsed/remaining, volume/balance/seek sliders, `SHUF`/`REP`/`EQ`/`PL` toggles, clutter-bar `D` (`1X`/`2X`), `SK` skin picker, click visualizer box to cycle modes, shade button or titlebar double-click for WindowShade.
 - **Equalizer**: `ON`, `AUTO`, `PRESETS`, `+12dB`/`0dB`/`-12dB` reset points, preamp + 10-band sliders, shade mode with mini volume/balance.
-- **Playlist & Browser**: Click / `Ctrl+Click` / `Shift+Click` selection, double-click to play or drill into collections (`<BACK`), right-click search results to enqueue, `ADD`/`REM`/`SEL`/`MISC`/`LIST` popup menus (including M3U save/load), middle/right-click search box to paste, and `SONGS` / `PLAYLST` / `ALBUMS` / `ARTISTS` / `QUEUE` tabs.
+- **Playlist & Browser**: Click / `Ctrl+Click` / `Shift+Click` selection, drag songs (single or multi-selected) to reorder the playlist (or drag tracks in the browser `QUEUE` tab; `Esc` cancels drag), double-click to play or drill into collections (`<BACK`), right-click search results to enqueue, `ADD`/`REM`/`SEL`/`MISC`/`LIST` popup menus (including M3U save/load), middle/right-click search box to paste, and `SONGS` / `PLAYLST` / `ALBUMS` / `ARTISTS` / `QUEUE` tabs.
 
 ---
 

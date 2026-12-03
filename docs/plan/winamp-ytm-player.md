@@ -93,11 +93,13 @@ Implemented and covered by tests:
   the right of `REP`) that opens the OS file dialog (`zenity`/`yad`/`qarma`/
   `kdialog`) and hot-reloads `.wsz`/`.zip` skins off the UI thread, skinned
   `pledit.bmp` playlist editor (virtualized rows, click/Ctrl-click/Shift-click
-  selection, double-click play, scrollbar/wheel, `ADD`/`REM`/`SEL`/`MISC`/
+  selection, drag-and-drop single/multi-track reordering with edge auto-scroll,
+  double-click play, scrollbar/wheel, `ADD`/`REM`/`SEL`/`MISC`/
   `LIST` popup menus, M3U import/export), skinned `eqmain.bmp` equalizer
   (preamp + 10 bands wired live to `audio.EQReader`, response graph, presets,
   atomic `eq.json` persistence), `browserPanel` catalog search/tabs
-  (`SONGS`/`PLAYLST`/`ALBUMS`/`ARTISTS`/`QUEUE`), detail drill-down (`<BACK`),
+  (`SONGS`/`PLAYLST`/`ALBUMS`/`ARTISTS`/`QUEUE`, with drag-and-drop track
+  reordering in the `QUEUE` tab), detail drill-down (`<BACK`),
   right-click/direct collection queueing, `ALL->Q` append, artwork preview,
   caret/IME `textField`, clipboard paste (`Ctrl+V` / `Super+V` / `Shift+Insert`
   / middle- or right-click), `Esc` to close catalog/modals/toasts, dismissible
@@ -111,7 +113,7 @@ Implemented and covered by tests:
   focus/minimized polling, and zero-alloc `Update()`.
 - `internal/playback` runs the Phase 2 actor (`Controller`), state machine,
   queue (history, shuffle bag, repeat off/one/all, `RemoveIndices`, `MoveTrack`,
-  `SortQueue`), request-generation tracking, seek-by-reopen
+  `MoveTracks`, `SortQueue`), request-generation tracking, seek-by-reopen
   (`baseOffset + sink.Position()`), zero-copy read-only `Snapshot.Queue`, URL
   prefetching, optional `RadioProvider` queue-end autoplay (with pre-EOF radio +
   stream URL prefetching), and error taxonomy (`ErrToolMissing`,

@@ -235,3 +235,84 @@ func TestQueueMovePreservesCurrentIndex(t *testing.T) {
 		t.Fatalf("after Move(0,2): idx=%d tracks=%v", q.Index(), q.tracks)
 	}
 }
+
+func trackIDs(tracks []model.Track) string {
+	out := make([]string, len(tracks))
+	for i, tr := range tracks {
+		out[i] = tr.ID
+	}
+	return fmt.Sprintf("%v", out)
+}
+
+func TestQueueMoveTracks(t *testing.T) {
+	// Single-track move via MoveTracks.
+	q := newQueue(nil)
+	q.Set([]model.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}, 1) // current: b (1)
+	if !q.MoveTracks([]int{3}, 1) {
+		t.Fatal("MoveTracks([3], 1) = false")
+	}
+	if got := trackIDs(q.tracks); got != "[a d b c]" || q.Index() != 2 {
+		t.Fatalf("after MoveTracks([3],1): tracks=%s idx=%d, want [a d b c], 2", got, q.Index())
+	}
+
+	// Non-contiguous move up to start with unsorted/duplicate/out-of-range indices.
+	q.Set([]model.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}}, 3) // current: d (3)
+	if !q.MoveTracks([]int{3, 1, 1, 99, -2}, 0) {
+		t.Fatal("MoveTracks([3,1], 0) = false")
+	}
+	if got := trackIDs(q.tracks); got != "[b d a c e]" || q.Index() != 1 {
+		t.Fatalf("after MoveTracks([3,1],0): tracks=%s idx=%d, want [b d a c e], 1", got, q.Index())
+	}
+
+	// Contiguous move down to end (target clamped > len).
+	if !q.MoveTracks([]int{0, 1}, 99) {
+		t.Fatal("MoveTracks([0,1], 99) = false")
+	}
+	if got := trackIDs(q.tracks); got != "[a c e b d]" || q.Index() != 4 {
+		t.Fatalf("after MoveTracks([0,1],99): tracks=%s idx=%d, want [a c e b d], 4", got, q.Index())
+	}
+
+	// Gather non-contiguous tracks around an interior target.
+	q.Set([]model.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}}, 2) // current: c (2)
+	if !q.MoveTracks([]int{0, 4}, 2) {
+		t.Fatal("MoveTracks([0,4], 2) = false")
+	}
+	if got := trackIDs(q.tracks); got != "[b a e c d]" || q.Index() != 3 {
+		t.Fatalf("after MoveTracks([0,4],2): tracks=%s idx=%d, want [b a e c d], 3", got, q.Index())
+	}
+
+	// No-op drops: contiguous block dropped at its start, middle, or end.
+	for _, target := range []int{1, 2, 3} {
+		if q.MoveTracks([]int{1, 2}, target) {
+			t.Fatalf("MoveTracks([1,2], %d) = true, want false (no-op)", target)
+		}
+	}
+
+	// All tracks selected or empty indices -> false.
+	if q.MoveTracks([]int{0, 1, 2, 3, 4}, 0) {
+		t.Fatal("MoveTracks(all, 0) = true, want false")
+	}
+	if q.MoveTracks(nil, 2) {
+		t.Fatal("MoveTracks(nil, 2) = true, want false")
+	}
+
+	// Shuffle bag rebuild excludes current index and covers all tracks.
+	rng := rand.New(rand.NewPCG(1, 2))
+	qs := newQueue(rng.IntN)
+	qs.Set([]model.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}, 1)
+	qs.SetShuffle(true)
+	if !qs.MoveTracks([]int{1, 3}, 0) {
+		t.Fatal("shuffled MoveTracks = false")
+	}
+	if qs.Index() != 0 {
+		t.Fatalf("shuffled Index = %d, want 0", qs.Index())
+	}
+	if len(qs.bag) != 3 {
+		t.Fatalf("shuffled bag len = %d, want 3", len(qs.bag))
+	}
+	for _, b := range qs.bag {
+		if b == qs.Index() {
+			t.Fatalf("shuffled bag contains active index %d: %v", qs.Index(), qs.bag)
+		}
+	}
+}

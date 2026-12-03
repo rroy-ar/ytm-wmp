@@ -346,6 +346,8 @@ func (a *actor) handleCommand(cmd Command) {
 		a.cmdRemoveIndices(c.Indices)
 	case MoveTrack:
 		a.cmdMoveTrack(c.From, c.To)
+	case MoveTracks:
+		a.cmdMoveTracks(c.Indices, c.Target)
 	case SortQueue:
 		a.cmdSortQueue()
 	case UpdateTrack:
@@ -597,6 +599,15 @@ func (a *actor) cmdRemoveIndices(indices []int) {
 
 func (a *actor) cmdMoveTrack(from, to int) {
 	if !a.q.Move(from, to) {
+		return
+	}
+	a.clearPrefetchState()
+	a.emit(QueueChanged{Len: a.q.Len(), Index: a.q.Index()})
+	a.publish()
+}
+
+func (a *actor) cmdMoveTracks(indices []int, target int) {
+	if !a.q.MoveTracks(indices, target) {
 		return
 	}
 	a.clearPrefetchState()

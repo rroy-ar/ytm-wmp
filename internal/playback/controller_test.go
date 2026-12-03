@@ -1275,3 +1275,61 @@ func TestControllerSubscribeNotifiesOnPublishAndUnsubscribes(t *testing.T) {
 	cancel()
 	waitDone(t, ctrl)
 }
+
+func TestControllerMoveTracksReordersQueueAndEmitsQueueChanged(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ctrl := NewController(newFakeResolver(), newFakeOpener(), newFakeSink())
+	go ctrl.Run(ctx)
+
+	ctrl.Send(SetQueue{
+		Tracks: []model.Track{
+			{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"},
+		},
+		Index: 2, // "c"
+	})
+	waitCondition(t, func() bool {
+		return len(ctrl.Snapshot().Queue) == 4 && ctrl.Snapshot().Index == 2
+	})
+
+	// Drain initial events.
+drainLoop:
+	for {
+		select {
+		case <-ctrl.Events():
+		default:
+			break drainLoop
+		}
+	}
+
+	ctrl.Send(MoveTracks{Indices: []int{0, 2}, Target: 4})
+	waitCondition(t, func() bool {
+		snap := ctrl.Snapshot()
+		return len(snap.Queue) == 4 && snap.Queue[0].ID == "b" && snap.Queue[2].ID == "a" && snap.Queue[3].ID == "c"
+	})
+
+	snap := ctrl.Snapshot()
+	if snap.Index != 3 {
+		t.Fatalf("snap.Index = %d, want 3", snap.Index)
+	}
+
+	var sawQC bool
+	deadline := time.After(time.Second)
+	for !sawQC {
+		select {
+		case ev := <-ctrl.Events():
+			if qc, ok := ev.(QueueChanged); ok {
+				if qc.Len != 4 || qc.Index != 3 {
+					t.Fatalf("QueueChanged = %+v, want Len=4 Index=3", qc)
+				}
+				sawQC = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for QueueChanged event")
+		}
+	}
+
+	cancel()
+	waitDone(t, ctrl)
+}

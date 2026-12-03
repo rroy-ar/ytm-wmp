@@ -342,6 +342,84 @@ func (q *queue) Move(from, to int) bool {
 	return true
 }
 
+// MoveTracks moves the tracks at indices (preserving their relative order) to
+// insertion slot target (0..len(tracks)) in the pre-move queue while keeping the
+// active track selected at its new index.
+func (q *queue) MoveTracks(indices []int, target int) bool {
+	n := len(q.tracks)
+	if n < 2 || len(indices) == 0 {
+		return false
+	}
+	if target < 0 {
+		target = 0
+	} else if target > n {
+		target = n
+	}
+
+	moveSet := make(map[int]bool, len(indices))
+	for _, idx := range indices {
+		if idx >= 0 && idx < n {
+			moveSet[idx] = true
+		}
+	}
+	if len(moveSet) == 0 || len(moveSet) == n {
+		return false
+	}
+
+	movedIdx := make([]int, 0, len(moveSet))
+	keptIdx := make([]int, 0, n-len(moveSet))
+	beforeTarget := 0
+	for i := 0; i < n; i++ {
+		if moveSet[i] {
+			movedIdx = append(movedIdx, i)
+			if i < target {
+				beforeTarget++
+			}
+		} else {
+			keptIdx = append(keptIdx, i)
+		}
+	}
+
+	insertAt := target - beforeTarget
+	if insertAt < 0 {
+		insertAt = 0
+	} else if insertAt > len(keptIdx) {
+		insertAt = len(keptIdx)
+	}
+
+	order := make([]int, 0, n)
+	order = append(order, keptIdx[:insertAt]...)
+	order = append(order, movedIdx...)
+	order = append(order, keptIdx[insertAt:]...)
+
+	changed := false
+	for newPos, oldPos := range order {
+		if newPos != oldPos {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return false
+	}
+
+	nextTracks := make([]model.Track, n)
+	oldToNew := make([]int, n)
+	for newPos, oldPos := range order {
+		nextTracks[newPos] = q.tracks[oldPos]
+		oldToNew[oldPos] = newPos
+	}
+	q.tracks = nextTracks
+	if q.index >= 0 && q.index < n {
+		q.index = oldToNew[q.index]
+	}
+	q.history = nil
+	if q.shuffle {
+		q.rebuildBag(q.index)
+	}
+	return true
+}
+
 // SortByTitle sorts queue tracks alphabetically by Artist then Title while
 // keeping the current track selected at its new index.
 func (q *queue) SortByTitle() bool {

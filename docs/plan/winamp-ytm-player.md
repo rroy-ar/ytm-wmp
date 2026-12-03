@@ -3,12 +3,13 @@
 Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C partial (shade mode + double-size `D`
-button), and 6E partial (Linux MPRIS2 D-Bus media controls) are complete;
-remaining optional Phase 6 chunks (`region.txt` masks, 6D, gapless in 6E) and
-Phase 7 (hardening and v0.1 release) remain. This document is the single source
-of truth for architecture, status, and upcoming milestones.
+button), and 6E partial (Linux MPRIS2 D-Bus media controls) are complete, and
+`v0.1.0` / `v0.1.1` have shipped; remaining optional Phase 6 chunks (`region.txt`
+masks, 6D, gapless in 6E) and remaining Phase 7 hardening (20-skin `.wsz` corpus
+smoke check, README troubleshooting/known limitations) remain. This document is
+the single source of truth for architecture, status, and upcoming milestones.
 
-Last updated: 2026-12-02.
+Last updated: 2026-12-03.
 
 ## 1. Where the project is today
 
@@ -140,8 +141,9 @@ What is still missing:
 
 - Remaining optional Phase 6 fidelity chunks: `region.txt` polygon masks (rest
   of 6C), skin browser/cursors (6D), and gapless playback (rest of 6E).
-- Phase 7 hardening: real `.wsz` skin corpus smoke verification, performance
-  profiling, packaging, Linux CI, and `v0.1` release.
+- Remaining Phase 7 hardening: real `.wsz` skin corpus smoke verification and
+  README troubleshooting/known limitations (`v0.1.0` and `v0.1.1` releases, Linux
+  CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
 
 Keep the good parts: process cancellation, the stale-URL retry, the PCM pipe,
 and the short time-to-first-audio. Do not rewrite them into a framework.
@@ -1115,7 +1117,7 @@ writes, schema migration.
 
 Each chunk must have a visible/audible demo and not regress v1.
 
-### Phase 7 — Hardening and v0.1 (in progress)
+### Phase 7 — Hardening and v0.1.x releases (in progress)
 
 **Work**
 
@@ -1125,17 +1127,21 @@ Each chunk must have a visible/audible demo and not regress v1.
   (HTTP 429 rate limit, `context.DeadlineExceeded`, bot verification,
   age-restricted, members-only), and `TestEbitenSinkCancelUnblocksStalledReader`
   stalled-reader teardown verification.
-- Linux CI & packaging (done): `.github/workflows/ci.yml` runs `gofmt`, `go vet`,
-  `go build`, `xvfb-run -a go test ./...`, `xvfb-run -a go test -race ./...`, and
-  a 10s `FuzzSkinOpen` smoke pass with X11/GL dev headers, `xvfb`, and `dbus`;
-  `assets/devskin.go` embeds `dev-skin` for standalone installed binaries,
-  `cmd/ytm-wmp` and `cmd/ytmctl` expose `-version` via `-ldflags`,
-  `packaging/` (`ytm-wmp.desktop`, `ytm-wmp.svg`, `install.sh`) + `Makefile`
-  handle Linux installation, and `.github/workflows/release.yml` builds release
-  tarballs + `SHA256SUMS` on `v*` tags.
-- Remaining: performance profiling (`pprof` CPU/heap, frame budget, `Draw`
-  allocation audit), 20-skin `.wsz` corpus smoke check, README troubleshooting/
-  known limitations, and `v0.1.0` tag.
+- Linux CI, packaging, & releases (done): `.github/workflows/ci.yml` runs
+  `gofmt`, `go vet`, `go build`, `xvfb-run -a go test ./...`,
+  `xvfb-run -a go test -race ./...`, and a 10s `FuzzSkinOpen` smoke pass with
+  X11/GL dev headers, `xvfb`, and `dbus`; `assets/devskin.go` embeds `dev-skin`
+  for standalone installed binaries, `cmd/ytm-wmp` and `cmd/ytmctl` expose
+  `-version` via `-ldflags`, `packaging/` (`ytm-wmp.desktop`, `ytm-wmp.svg`,
+  `install.sh`) + `Makefile` handle Linux installation,
+  `.github/workflows/release.yml` builds release tarballs + `SHA256SUMS` on
+  `v*` tags, and `v0.1.0` / `v0.1.1` are released.
+- Performance profiling & optimization (done): benchmarked and optimized
+  audio FFT/EQ/VisRing, single-texture visualizer rasterization at 60 Hz, TTF
+  metric and offscreen panel caching, dirty-state skip-draw, and zero-alloc
+  `Update()`.
+- Remaining: 20-skin `.wsz` corpus smoke check and README troubleshooting/known
+  limitations.
 
 **Verify:** v0.1 builds on Linux; a clean machine can install
 deps, launch, load a skin, search, and play; 20-skin smoke test passes; known
@@ -1360,7 +1366,7 @@ Recent trail as of this update (newest first):
 - `d4d9042` feat(skin): load classic .wsz archives and loose BMP directories
 - `1858514` refactor: land phase 0 architecture seams
 
-Next up is Phase 7 (hardening, multi-skin corpus smoke testing, performance
-profiling, and Linux CI for `v0.1`), plus remaining optional Phase 6 fidelity
-chunks (`region.txt` polygon masks in 6C, 6D skin browser/cursors, and 6E
-gapless/MPRIS/media keys).
+Next up is the remaining Phase 7 hardening (multi-skin `.wsz` corpus smoke
+testing and README troubleshooting/known limitations) plus remaining optional
+Phase 6 fidelity chunks (`region.txt` polygon masks in 6C, 6D skin
+browser/cursors, and gapless playback in 6E).

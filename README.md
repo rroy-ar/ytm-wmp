@@ -422,7 +422,6 @@ docs/
 - [ ] Custom `.cur` cursor support.
 - [ ] MilkDrop visualizer support.
 - [ ] Gapless playback.
-- [ ] Performance profiling.
 
 ### Explicit Non-Goals
 - **Windows / macOS support** — targeted strictly at Linux (X11 / Wayland).

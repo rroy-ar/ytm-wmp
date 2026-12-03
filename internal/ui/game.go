@@ -237,15 +237,17 @@ type Game struct {
 	ytCat          catalog.Catalog
 	art            ArtworkSource
 
-	view          *skinview.View
-	textFace      text.Face
-	pointer       Pointer
-	snap          playback.Snapshot
-	hasSnap       bool
-	debug         bool
-	audioInit     bool
-	imeEnabled    bool
-	quitRequested bool
+	view            *skinview.View
+	textFace        text.Face
+	pointer         Pointer
+	snap            playback.Snapshot
+	hasSnap         bool
+	debug           bool
+	audioInit       bool
+	imeEnabled      bool
+	quitRequested   bool
+	windowFocused   bool
+	windowMinimized bool
 
 	windowResizer    func(w, h int)
 	lastCanvasHeight int
@@ -289,12 +291,13 @@ type Game struct {
 func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink AudioLifecycle, opts ...GameOption) *Game {
 	ctx, cancel := context.WithCancel(parent)
 	g := &Game{
-		ctx:        ctx,
-		cancel:     cancel,
-		skin:       s,
-		ctrl:       ctrl,
-		sink:       sink,
-		skinLoadCh: make(chan skinLoadResult, 1),
+		ctx:           ctx,
+		cancel:        cancel,
+		skin:          s,
+		ctrl:          ctrl,
+		sink:          sink,
+		skinLoadCh:    make(chan skinLoadResult, 1),
+		windowFocused: true,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -505,7 +508,7 @@ func (g *Game) Update() error {
 
 	g.updateSearchIME()
 	g.handleKeys()
-	g.updateVisualizer(g.snap.State == playback.StatePlaying)
+	g.stepVisualizer(g.snap.State == playback.StatePlaying)
 	g.maybeSaveEQ()
 	g.maybeSaveConfig()
 
@@ -1003,6 +1006,10 @@ func (g *Game) Close() {
 			g.artPlaceholder.Deallocate()
 			g.artPlaceholder = nil
 		}
+		if g.visImg != nil {
+			g.visImg.Deallocate()
+			g.visImg = nil
+		}
 		if g.view != nil {
 			g.view.Deallocate()
 			g.view = nil
@@ -1394,6 +1401,8 @@ func (g *Game) drainSkinLoads() {
 			g.skinPath = res.path
 			g.skinName = filepath.Base(res.path)
 			g.view = skinview.New(res.skin)
+			g.visDirty = true
+			g.visTickCountdown = 0
 			g.clearError()
 			g.markConfigDirty()
 			g.setTransientStatus("SKIN: " + strings.ToUpper(g.skinName))

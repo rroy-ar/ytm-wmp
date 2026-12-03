@@ -143,6 +143,106 @@ func TestPhase6BVisualizerModesAndUpdate(t *testing.T) {
 	}
 }
 
+type fakeSeqVisSink struct {
+	fakeEQVisSink
+	seq uint64
+}
+
+func (s *fakeSeqVisSink) VisSeq() uint64 { return s.seq }
+
+func TestPhase6BVisualizerTextureIdleAndVisibilitySkip(t *testing.T) {
+	s, err := skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
+	if err != nil {
+		t.Fatalf("Open(dev skin) = %v", err)
+	}
+	samples := make([]float32, audio.VisFFTSize)
+	for i := range samples {
+		samples[i] = float32(math.Sin(2 * math.Pi * 1000.0 * float64(i) / float64(audio.SampleRate)))
+	}
+	sink := &fakeSeqVisSink{
+		fakeEQVisSink: fakeEQVisSink{samples: samples},
+		seq:           1,
+	}
+	ctrl := newFakeController()
+	ctrl.setSnapshot(playback.Snapshot{State: playback.StatePlaying})
+
+	g := NewGame(context.Background(), s, ctrl, sink)
+	defer g.Close()
+
+	// First Update creates visImg, runs 1 FFT, and uploads pixels.
+	if err := g.Update(); err != nil {
+		t.Fatalf("Update = %v", err)
+	}
+	if g.visImg == nil {
+		t.Fatal("expected visImg to be allocated in Update")
+	}
+	if g.visFFTCount != 1 {
+		t.Fatalf("visFFTCount = %d, want 1", g.visFFTCount)
+	}
+
+	// Next few updates with same VisSeq and countdown throttle do not re-run FFT.
+	for i := 0; i < 6; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update %d = %v", i, err)
+		}
+	}
+	if g.visFFTCount != 1 {
+		t.Fatalf("visFFTCount with unchanged VisSeq = %d, want 1", g.visFFTCount)
+	}
+
+	// Bumping VisSeq allows next unthrottled step to run FFT.
+	sink.seq = 2
+	for i := 0; i < 4; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update seq=2 %d = %v", i, err)
+		}
+	}
+	if g.visFFTCount != 2 {
+		t.Fatalf("visFFTCount after VisSeq bump = %d, want 2", g.visFFTCount)
+	}
+
+	// Minimized or shaded main skips FFT even when VisSeq advances.
+	g.windowMinimized = true
+	sink.seq = 3
+	for i := 0; i < 4; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update minimized %d = %v", i, err)
+		}
+	}
+	if g.visFFTCount != 2 {
+		t.Fatalf("visFFTCount while minimized = %d, want 2", g.visFFTCount)
+	}
+	g.windowMinimized = false
+
+	// Stopping playback decays to zero and stops bumping visEpoch.
+	ctrl.setSnapshot(playback.Snapshot{State: playback.StateIdle})
+	for i := 0; i < 90; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update idle %d = %v", i, err)
+		}
+	}
+	epochAtIdle := g.visEpoch
+	for i := 0; i < 20; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update steady idle %d = %v", i, err)
+		}
+	}
+	if g.visEpoch != epochAtIdle {
+		t.Fatalf("visEpoch advanced while already idle: %d -> %d", epochAtIdle, g.visEpoch)
+	}
+
+	// Draw works cleanly for both Spectrum and Oscilloscope modes.
+	screen := ebiten.NewImage(WindowWidth, WindowHeight)
+	g.Draw(screen)
+	g.onClick(WidgetMainVis) // Oscilloscope
+	sink.seq = 4
+	ctrl.setSnapshot(playback.Snapshot{State: playback.StatePlaying})
+	if err := g.Update(); err != nil {
+		t.Fatalf("Update scope = %v", err)
+	}
+	g.Draw(screen)
+}
+
 func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 	s, err := skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
 	if err != nil {

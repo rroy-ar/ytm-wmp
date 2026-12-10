@@ -104,9 +104,6 @@ type browserPanel struct {
 	lastEnrichScan     time.Time
 	lastEnrichQueueLen int
 	lastEnrichHeadID   string
-	browserCacheImg    *ebiten.Image
-	browserCacheValid  bool
-	browserCacheKey    browserRenderKey
 }
 
 func (g *Game) initBrowser() {
@@ -445,6 +442,7 @@ func (g *Game) handleSearchKeys() {
 }
 
 func (g *Game) switchBrowserTab(tab browserTab) {
+	defer g.markDirty(dirtyBrowser)
 	if tab != browserTabSongs && tab != browserTabQueue && !g.supportsBrowserTab(tab) {
 		g.searchStatus = "Tab needs InnerTube"
 		return
@@ -607,7 +605,11 @@ func browserRowIndexForWidget(id string) (int, bool) {
 }
 
 func (g *Game) cancelBrowserQueueDrag() bool {
-	return g.queueDrag.cancel(g.pointer.Pressed())
+	if g.queueDrag.cancel(g.pointer.Pressed()) {
+		g.markDirty(dirtyBrowser)
+		return true
+	}
+	return false
 }
 
 func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) bool {
@@ -626,7 +628,10 @@ func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) boo
 	if len(g.snap.Queue) > VisibleResultRows {
 		maxScroll = len(g.snap.Queue) - VisibleResultRows
 	}
-	return g.queueDrag.update(listDragParams{
+	wasActive := g.queueDrag.active
+	wasTarget := g.queueDrag.target
+	wasScroll := g.queueScroll
+	suppress := g.queueDrag.update(listDragParams{
 		listTop:       ResultListBounds.Min.Y + dy,
 		listBottom:    ResultListBounds.Max.Y + dy,
 		rowHeight:     ResultRowHeight,
@@ -657,6 +662,10 @@ func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) boo
 			g.queueSelected = insertAt
 		},
 	})
+	if suppress || g.queueDrag.active != wasActive || g.queueDrag.target != wasTarget || g.queueScroll != wasScroll {
+		g.markDirty(dirtyBrowser)
+	}
+	return suppress
 }
 
 type browserListKind int

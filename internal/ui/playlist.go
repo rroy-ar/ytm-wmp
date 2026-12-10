@@ -15,7 +15,6 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
-	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
 )
 
 type playlistMenuKind int
@@ -85,26 +84,6 @@ var playlistMenus = map[playlistMenuKind]struct {
 	},
 }
 
-type playlistRenderKey struct {
-	view            *skinview.View
-	focused         bool
-	scroll          int
-	queueIdx        int
-	queueLen        int
-	visibleRowsHash uint64
-	selCount        int
-	selHash         uint64
-	menu            playlistMenuKind
-	hotMenu         string
-	activeBtn       string
-	scrollDrag      bool
-	dragActive      bool
-	dragTarget      int
-	miniTimeSec     int
-	state           playback.State
-	status          string
-}
-
 type playlistPanel struct {
 	plSelected     map[int]bool
 	plAnchor       int
@@ -117,16 +96,10 @@ type playlistPanel struct {
 	plStatus       string
 	plStatusUntil  time.Time
 	lastPLQueueLen int
-	plCacheImg     *ebiten.Image
-	plCacheValid   bool
-	plCacheKey     playlistRenderKey
 }
 
 func (g *Game) ensurePlaylistCache() {
-	if g.plCacheImg == nil {
-		g.plCacheImg = ebiten.NewImage(WindowWidth, PlaylistHeight)
-		g.plCacheValid = false
-	}
+	g.plCache.ensure(WindowWidth, PlaylistHeight)
 }
 
 func (g *Game) initPlaylist() {
@@ -211,6 +184,8 @@ func (g *Game) updatePlaylist(topY, cx, cy int, pressed, justPressed bool) bool 
 	}
 	g.lastPLQueueLen = qLen
 
+	wasScroll := g.plScroll
+	wasScrollDrag := g.plScrollDrag
 	if !pressed {
 		g.plScrollDrag = false
 	} else {
@@ -239,6 +214,9 @@ func (g *Game) updatePlaylist(topY, cx, cy int, pressed, justPressed bool) bool 
 			}
 		}
 	}
+	if g.plScroll != wasScroll || g.plScrollDrag != wasScrollDrag {
+		g.markDirty(dirtyPL)
+	}
 
 	return g.updatePlaylistDragAt(topY, cy, pressed, justPressed, isCtrlOrMetaPressed(), isShiftPressed())
 }
@@ -253,7 +231,11 @@ func playlistRowIndexForWidget(id string) (int, bool) {
 }
 
 func (g *Game) cancelPlaylistDrag() bool {
-	return g.plDrag.cancel(g.pointer.Pressed())
+	if g.plDrag.cancel(g.pointer.Pressed()) {
+		g.markDirty(dirtyPL)
+		return true
+	}
+	return false
 }
 
 func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld, shiftHeld bool) bool {
@@ -261,7 +243,10 @@ func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld
 	if row, ok := playlistRowIndexForWidget(g.pointer.Active()); ok {
 		hoveredRow = row
 	}
-	return g.plDrag.update(listDragParams{
+	wasActive := g.plDrag.active
+	wasTarget := g.plDrag.target
+	wasScroll := g.plScroll
+	suppress := g.plDrag.update(listDragParams{
 		listTop:       topY + 22,
 		listBottom:    topY + 194,
 		rowHeight:     PlaylistRowHeight,
@@ -317,6 +302,10 @@ func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld
 			g.plAnchor = insertAt + anchorOffset
 		},
 	})
+	if suppress || g.plDrag.active != wasActive || g.plDrag.target != wasTarget || g.plScroll != wasScroll {
+		g.markDirty(dirtyPL)
+	}
+	return suppress
 }
 
 func (g *Game) handlePlaylistKeys() {
@@ -513,6 +502,7 @@ func (g *Game) onPlaylistRowClickAt(idx int, now time.Time, ctrlHeld, shiftHeld 
 	if idx < 0 || idx >= len(g.snap.Queue) {
 		return
 	}
+	g.markDirty(dirtyPL)
 	if shiftHeld && g.plAnchor >= 0 && g.plAnchor < len(g.snap.Queue) {
 		if !ctrlHeld {
 			clear(g.plSelected)
@@ -568,6 +558,7 @@ func (g *Game) removeSelectedPlaylistTracks() {
 	}
 	clear(g.plSelected)
 	g.plAnchor = -1
+	g.markDirty(dirtyPL)
 	g.ctrl.Send(playback.RemoveIndices{Indices: indices})
 }
 
@@ -586,6 +577,7 @@ func (g *Game) cropSelectedPlaylistTracks() {
 	}
 	clear(g.plSelected)
 	g.plAnchor = -1
+	g.markDirty(dirtyPL)
 	g.ctrl.Send(playback.RemoveIndices{Indices: toRemove})
 }
 
@@ -596,6 +588,7 @@ func (g *Game) clearPlaylist() {
 	clear(g.plSelected)
 	g.plAnchor = -1
 	g.plScroll = 0
+	g.markDirty(dirtyPL)
 	g.ctrl.Send(playback.SetQueue{Tracks: nil, Index: -1})
 }
 
@@ -603,6 +596,7 @@ func (g *Game) selectAllPlaylistTracks() {
 	for i := range g.snap.Queue {
 		g.plSelected[i] = true
 	}
+	g.markDirty(dirtyPL)
 }
 
 func (g *Game) savePlaylistM3U() {
@@ -653,81 +647,12 @@ func (g *Game) importM3UFromClipboard() {
 	}
 }
 
-func (g *Game) computePlaylistRenderKey(focused bool, now time.Time) (playlistRenderKey, string, string) {
-	status := ""
+func (g *Game) playlistBannerText(now time.Time) string {
 	if g.plStatus != "" && now.Before(g.plStatusUntil) {
-		status = g.plStatus
+		return g.plStatus
 	}
-	summary, totalDur := g.playlistSummary()
-
-	rh := fnvOffset64
-	rh = hashUint64(rh, uint64(totalDur))
-	sh := fnvOffset64
-	for row := 0; row < VisiblePlaylistRows; row++ {
-		idx := g.plScroll + row
-		if idx >= len(g.snap.Queue) {
-			break
-		}
-		tr := g.snap.Queue[idx]
-		rh = hashStr(rh, tr.ID)
-		rh = hashStr(rh, tr.Title)
-		rh = hashStr(rh, tr.Artist)
-		rh = hashUint64(rh, uint64(tr.Duration))
-		if g.plSelected[idx] {
-			sh = hashInt(sh, idx)
-		}
-	}
-
-	activeBtn := ""
-	if g.pointer.Pressed() {
-		switch g.pointer.Active() {
-		case WidgetPlaylistShade, WidgetPlaylistClose, WidgetPlaylistScrollbar:
-			activeBtn = g.pointer.Active()
-		}
-	}
-
-	hotMenu := ""
-	if g.plMenu != plMenuNone {
-		if h := g.pointer.Hot(); strings.HasPrefix(h, "playlist.menu.") {
-			hotMenu = h
-		} else if a := g.pointer.Active(); strings.HasPrefix(a, "playlist.menu.") {
-			hotMenu = a
-		}
-	}
-
-	miniTimeSec := -1
-	if g.snap.State != playback.StateIdle {
-		miniTimeSec = int(g.snap.Position.Round(time.Second).Seconds())
-	}
-
-	dragTarget := -1
-	if g.plDrag.active {
-		dragTarget = g.plDrag.target
-	}
-
-	key := playlistRenderKey{
-		view:            g.view,
-		focused:         focused,
-		scroll:          g.plScroll,
-		queueIdx:        g.snap.Index,
-		queueLen:        len(g.snap.Queue),
-		visibleRowsHash: rh,
-		selCount:        len(g.plSelected),
-		selHash:         sh,
-		menu:            g.plMenu,
-		hotMenu:         hotMenu,
-		activeBtn:       activeBtn,
-		scrollDrag:      g.plScrollDrag,
-		dragActive:      g.plDrag.active,
-		dragTarget:      dragTarget,
-		miniTimeSec:     miniTimeSec,
-		state:           g.snap.State,
-		status:          status,
-	}
-	if status != "" {
-		summary = status
-	}
-	return key, summary, status
+	summary, _ := g.playlistSummary()
+	return summary
 }
 
 func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
@@ -735,22 +660,22 @@ func (g *Game) drawPlaylist(screen *ebiten.Image, topY int) {
 		return
 	}
 	focused := g.focusedPanel == panelPlaylist && g.windowFocused
-	key, summary, _ := g.computePlaylistRenderKey(focused, g.currentTime())
+	summary := g.playlistBannerText(g.currentTime())
 
-	if g.plCacheImg == nil {
+	if g.plCache.img == nil {
 		g.drawPlaylistContent(screen, topY, focused, summary)
 		return
 	}
-	if !g.plCacheValid || key != g.plCacheKey {
-		g.plCacheImg.Clear()
-		g.drawPlaylistContent(g.plCacheImg, 0, focused, summary)
-		g.plCacheKey = key
-		g.plCacheValid = true
+	if g.plCache.dirty {
+		g.plCache.img.Clear()
+		g.drawPlaylistContent(g.plCache.img, 0, focused, summary)
+		g.plCache.dirty = false
+		g.plCache.redraws++
 	}
 	var op ebiten.DrawImageOptions
 	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(0, float64(topY))
-	screen.DrawImage(g.plCacheImg, &op)
+	screen.DrawImage(g.plCache.img, &op)
 }
 
 func (g *Game) drawPlaylistContent(screen *ebiten.Image, topY int, focused bool, summary string) {

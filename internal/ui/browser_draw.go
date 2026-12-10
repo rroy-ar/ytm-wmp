@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image"
-	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
@@ -14,192 +13,8 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 )
 
-type browserRenderKey struct {
-	showSettings    bool
-	showArtModal    bool
-	activeTab       browserTab
-	searchQuery     string
-	searchFocused   bool
-	searchCaret     int
-	searchPreedit   string
-	caretBlinkOn    bool
-	searchStatus    string
-	selectedResult  int
-	scrollOffset    int
-	queueSelected   int
-	queueScroll     int
-	queueDragActive bool
-	queueDragFrom   int
-	queueDragTarget int
-	detailDepth     int
-	detailShowAlb   bool
-	detailSelected  int
-	detailScroll    int
-	detailTitle     string
-	listHash        uint64
-	state           playback.State
-	queueIdx        int
-	queueLen        int
-	trackID         string
-	trackTitle      string
-	trackArtist     string
-	posSec          int
-	durSec          int
-	autoplay        bool
-	artEpoch        uint64
-	pressedWidget   string
-	skinName        string
-	skinPath        string
-	scale           float64
-	bufferMs        int
-	cacheDir        string
-	cacheMaxMB      int
-	cacheFiles      int
-	cacheBytes      int64
-	ytStatusOK      bool
-	ytStatusVer     string
-	ytStatusPath    string
-	ffStatusOK      bool
-	ffStatusVer     string
-	ffStatusPath    string
-	toolChecking    bool
-	editTarget      settingsEditTarget
-	editText        string
-	editCaret       int
-}
-
 func (g *Game) ensureBrowserCache() {
-	if g.browserCacheImg == nil {
-		g.browserCacheImg = ebiten.NewImage(WindowWidth, BrowserHeight)
-		g.browserCacheValid = false
-	}
-}
-
-func hashTracksWindow(h uint64, tracks []model.Track, scroll int) uint64 {
-	h = hashInt(h, len(tracks))
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(tracks) {
-			break
-		}
-		tr := tracks[idx]
-		h = hashStr(h, tr.ID)
-		h = hashStr(h, tr.Title)
-		h = hashStr(h, tr.Artist)
-		h = hashUint64(h, uint64(tr.Duration))
-	}
-	return h
-}
-
-func hashCollectionsWindow(h uint64, items []catalog.Collection, scroll int) uint64 {
-	h = hashInt(h, len(items))
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(items) {
-			break
-		}
-		c := items[idx]
-		h = hashStr(h, c.ID)
-		h = hashStr(h, string(c.Kind))
-		h = hashStr(h, c.Title)
-		h = hashStr(h, c.Subtitle)
-	}
-	return h
-}
-
-func (g *Game) computeBrowserRenderKey() browserRenderKey {
-	pressedWidget := ""
-	if g.pointer.Pressed() {
-		pressedWidget = g.pointer.Active()
-	}
-	if g.showSettings {
-		caretBlink := g.editTarget != editTargetNone && (g.tick/20)%2 == 0
-		return browserRenderKey{
-			showSettings:  true,
-			caretBlinkOn:  caretBlink,
-			pressedWidget: pressedWidget,
-			skinName:      g.skinName,
-			skinPath:      g.skinPath,
-			scale:         g.scale,
-			bufferMs:      g.bufferMs,
-			cacheDir:      g.cacheDir,
-			cacheMaxMB:    g.cacheMaxMB,
-			cacheFiles:    g.cacheFiles,
-			cacheBytes:    g.cacheBytes,
-			ytStatusOK:    g.ytdlpStatus.OK,
-			ytStatusVer:   g.ytdlpStatus.Version,
-			ytStatusPath:  toolStatusPath(g.ytdlpStatus),
-			ffStatusOK:    g.ffmpegStatus.OK,
-			ffStatusVer:   g.ffmpegStatus.Version,
-			ffStatusPath:  toolStatusPath(g.ffmpegStatus),
-			toolChecking:  g.toolChecking(),
-			editTarget:    g.editTarget,
-			editText:      g.editField.Text(),
-			editCaret:     g.editField.Caret(),
-		}
-	}
-
-	g.syncSearchFieldFromQuery()
-	snap := g.snap
-	v := g.activeBrowserList()
-	lh := fnvOffset64
-	if v.isCollections() {
-		lh = hashCollectionsWindow(lh, v.cols, v.scroll)
-	} else {
-		lh = hashTracksWindow(lh, v.tracks, v.scroll)
-	}
-	var detailShowAlb bool
-	var detailSelected, detailScroll int
-	var detailTitle string
-	if len(g.detailStack) > 0 {
-		cur := g.detailStack[len(g.detailStack)-1]
-		detailShowAlb = cur.showAlbums
-		detailSelected = cur.selected
-		detailScroll = cur.scroll
-		detailTitle = cur.detail.Collection.Title
-	}
-
-	caretBlink := g.searchFocused && !g.showArtModal && (g.tick/20)%2 == 0
-	queueDragFrom := -1
-	queueDragTarget := -1
-	if g.queueDrag.active {
-		queueDragFrom = g.queueDrag.pressRow
-		queueDragTarget = g.queueDrag.target
-	}
-	return browserRenderKey{
-		showArtModal:    g.showArtModal,
-		activeTab:       g.activeTab,
-		searchQuery:     g.searchQuery,
-		searchFocused:   g.searchFocused,
-		searchCaret:     g.searchField.Caret(),
-		searchPreedit:   g.searchField.Preedit(),
-		caretBlinkOn:    caretBlink,
-		searchStatus:    g.searchStatus,
-		selectedResult:  g.selectedResult,
-		scrollOffset:    g.scrollOffset,
-		queueSelected:   g.queueSelected,
-		queueScroll:     g.queueScroll,
-		queueDragActive: g.queueDrag.active,
-		queueDragFrom:   queueDragFrom,
-		queueDragTarget: queueDragTarget,
-		detailDepth:     len(g.detailStack),
-		detailShowAlb:   detailShowAlb,
-		detailSelected:  detailSelected,
-		detailScroll:    detailScroll,
-		detailTitle:     detailTitle,
-		listHash:        lh,
-		state:           snap.State,
-		queueIdx:        snap.Index,
-		queueLen:        len(snap.Queue),
-		trackID:         snap.Track.ID,
-		trackTitle:      snap.Track.Title,
-		trackArtist:     snap.Track.Artist,
-		posSec:          int(snap.Position.Round(time.Second).Seconds()),
-		durSec:          int(snap.Duration.Round(time.Second).Seconds()),
-		autoplay:        snap.Autoplay,
-		artEpoch:        g.artEpoch,
-		pressedWidget:   pressedWidget,
-	}
+	g.browserCache.ensure(WindowWidth, BrowserHeight)
 }
 
 func toolStatusPath(st ToolStatus) string {
@@ -213,21 +28,20 @@ func toolStatusPath(st ToolStatus) string {
 }
 
 func (g *Game) drawBrowser(screen *ebiten.Image) {
-	if g.browserCacheImg == nil {
+	if g.browserCache.img == nil {
 		g.drawBrowserContent(screen, g.browserDeltaY())
 		return
 	}
-	key := g.computeBrowserRenderKey()
-	if !g.browserCacheValid || key != g.browserCacheKey {
-		g.browserCacheImg.Clear()
-		g.drawBrowserContent(g.browserCacheImg, -MainWindowHeight)
-		g.browserCacheKey = key
-		g.browserCacheValid = true
+	if g.browserCache.dirty {
+		g.browserCache.img.Clear()
+		g.drawBrowserContent(g.browserCache.img, -MainWindowHeight)
+		g.browserCache.dirty = false
+		g.browserCache.redraws++
 	}
 	var op ebiten.DrawImageOptions
 	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(0, float64(g.plTop()))
-	screen.DrawImage(g.browserCacheImg, &op)
+	screen.DrawImage(g.browserCache.img, &op)
 }
 
 func (g *Game) drawBrowserContent(screen *ebiten.Image, dy int) {
@@ -392,7 +206,6 @@ func (g *Game) drawBrowserTabs(screen *ebiten.Image, dy int) {
 }
 
 func (g *Game) drawSearchBar(screen *ebiten.Image, dy int) {
-	g.syncSearchFieldFromQuery()
 	g.searchField.Draw(screen, offsetRect(SearchInputBounds, dy), g.searchFocused, "Search or playlist URL (/)", 30, (g.tick/20)%2 == 0)
 	g.drawButtonRect(screen, offsetRect(SearchSubmitBounds, dy), WidgetSearchSubmit, "GO")
 	g.drawButtonRect(screen, offsetRect(SearchClearBounds, dy), WidgetSearchClear, "CLR")

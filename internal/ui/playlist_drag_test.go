@@ -292,7 +292,7 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 	topY := g.plTop()
 	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
 	g.Draw(screen)
-	initialKey := g.plCacheKey
+	initialRedraws := g.plCache.redraws
 
 	// Start dragging row 2 down past the bottom edge to trigger auto-scroll.
 	x, yRow2 := playlistRowPoint(topY, 2, 6)
@@ -308,11 +308,12 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 		t.Fatalf("plDrag.target after scroll = %d, want 14", g.plDrag.target)
 	}
 
-	// Drawing while dragging updates playlistRenderKey and renders cleanly.
+	// Drawing while dragging redraws plCache cleanly.
 	g.Draw(screen)
-	if !g.plCacheKey.dragActive || g.plCacheKey == initialKey {
-		t.Fatalf("playlistRenderKey did not reflect active drag: %+v", g.plCacheKey)
+	if g.plCache.dirty || g.plCache.redraws <= initialRedraws {
+		t.Fatalf("plCache did not redraw during active drag: dirty=%v redraws=%d (was %d)", g.plCache.dirty, g.plCache.redraws, initialRedraws)
 	}
+	dragRedraws := g.plCache.redraws
 
 	// Drag past top edge to scroll back up to 0.
 	yAbove := topY + 18
@@ -337,8 +338,9 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 	}
 
 	g.Draw(screen)
-	if g.plCacheKey.dragActive || g.plCacheKey.dragTarget != -1 {
-		t.Fatalf("playlistRenderKey still shows drag after release: %+v", g.plCacheKey)
+	if g.plDrag.active || g.plDrag.target != -1 || g.plCache.dirty || g.plCache.redraws <= dragRedraws {
+		t.Fatalf("plCache did not settle after drag release: dragActive=%v target=%d dirty=%v redraws=%d (was %d)",
+			g.plDrag.active, g.plDrag.target, g.plCache.dirty, g.plCache.redraws, dragRedraws)
 	}
 	drawsBefore := g.drawCount
 	g.Draw(screen)
@@ -366,7 +368,7 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	dy := g.browserDeltaY()
 	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
 	g.Draw(screen)
-	initialKey := g.browserCacheKey
+	initialRedraws := g.browserCache.redraws
 
 	// 1. Drag row 1 down past row 4 (slot 5 -> MoveTracks{[1], 5}) and suppress click.
 	x, yStart := browserQueueRowPoint(dy, 1, 11)
@@ -381,9 +383,11 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	}
 
 	g.Draw(screen)
-	if !g.browserCacheKey.queueDragActive || g.browserCacheKey == initialKey {
-		t.Fatalf("browserRenderKey did not reflect active queue drag: %+v", g.browserCacheKey)
+	if g.browserCache.dirty || g.browserCache.redraws <= initialRedraws {
+		t.Fatalf("browserCache did not redraw during active queue drag: dirty=%v redraws=%d (was %d)",
+			g.browserCache.dirty, g.browserCache.redraws, initialRedraws)
 	}
+	dragRedraws := g.browserCache.redraws
 
 	_, suppress := stepBrowserQueueDragInput(g, dy, x, yEnd, false)
 	if !suppress {
@@ -447,7 +451,8 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	stepBrowserQueueDragInput(g, dy, x, yBelow, false)
 
 	g.Draw(screen)
-	if g.browserCacheKey.queueDragActive || g.browserCacheKey.queueDragTarget != -1 {
-		t.Fatalf("browserRenderKey still shows drag after release: %+v", g.browserCacheKey)
+	if g.queueDrag.active || g.queueDrag.target != -1 || g.browserCache.dirty || g.browserCache.redraws <= dragRedraws {
+		t.Fatalf("browserCache still dirty or did not settle after release: dragActive=%v target=%d dirty=%v redraws=%d (was %d)",
+			g.queueDrag.active, g.queueDrag.target, g.browserCache.dirty, g.browserCache.redraws, dragRedraws)
 	}
 }

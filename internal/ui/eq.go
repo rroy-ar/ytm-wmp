@@ -16,7 +16,6 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
-	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
 )
 
 type eqSink interface {
@@ -48,17 +47,6 @@ type eqStateDisk struct {
 	Bands   [10]float64 `json:"bands"`
 }
 
-type eqRenderKey struct {
-	view          *skinview.View
-	focused       bool
-	eqOn          bool
-	eqAuto        bool
-	eqPreamp      float64
-	eqBands       [10]float64
-	eqDragBand    int
-	pressedWidget string
-}
-
 type eqPanel struct {
 	eqOn        bool
 	eqAuto      bool
@@ -66,21 +54,15 @@ type eqPanel struct {
 	eqBands     [10]float64
 	eqPresetIdx int
 
-	eqPath       string
-	eqDirty      bool
-	eqSaveAt     time.Time
-	eqDragBand   int // -1 none, 0..9 band, 10 preamp
-	eqShadeDrag  string
-	eqCacheImg   *ebiten.Image
-	eqCacheValid bool
-	eqCacheKey   eqRenderKey
+	eqPath      string
+	eqDirty     bool
+	eqSaveAt    time.Time
+	eqDragBand  int // -1 none, 0..9 band, 10 preamp
+	eqShadeDrag string
 }
 
 func (g *Game) ensureEQCache() {
-	if g.eqCacheImg == nil {
-		g.eqCacheImg = ebiten.NewImage(WindowWidth, EQWindowHeight)
-		g.eqCacheValid = false
-	}
+	g.eqCache.ensure(WindowWidth, EQWindowHeight)
 }
 
 func (g *Game) initEQ() {
@@ -333,46 +315,25 @@ func (g *Game) onEQClick(id string) bool {
 	return false
 }
 
-func (g *Game) computeEQRenderKey(focused bool) eqRenderKey {
-	pressedWidget := ""
-	if g.pointer.Pressed() {
-		switch g.pointer.Active() {
-		case WidgetEQShade, WidgetEQClose, WidgetEQOn, WidgetEQAuto, WidgetEQPresets:
-			pressedWidget = g.pointer.Active()
-		}
-	}
-	return eqRenderKey{
-		view:          g.view,
-		focused:       focused,
-		eqOn:          g.eqOn,
-		eqAuto:        g.eqAuto,
-		eqPreamp:      g.eqPreamp,
-		eqBands:       g.eqBands,
-		eqDragBand:    g.eqDragBand,
-		pressedWidget: pressedWidget,
-	}
-}
-
 func (g *Game) drawEQ(screen *ebiten.Image, topY int) {
 	if g.view == nil {
 		return
 	}
 	focused := g.focusedPanel == panelEQ && g.windowFocused
-	if g.eqCacheImg == nil {
+	if g.eqCache.img == nil {
 		g.drawEQContent(screen, topY, focused)
 		return
 	}
-	key := g.computeEQRenderKey(focused)
-	if !g.eqCacheValid || key != g.eqCacheKey {
-		g.eqCacheImg.Clear()
-		g.drawEQContent(g.eqCacheImg, 0, focused)
-		g.eqCacheKey = key
-		g.eqCacheValid = true
+	if g.eqCache.dirty {
+		g.eqCache.img.Clear()
+		g.drawEQContent(g.eqCache.img, 0, focused)
+		g.eqCache.dirty = false
+		g.eqCache.redraws++
 	}
 	var op ebiten.DrawImageOptions
 	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(0, float64(topY))
-	screen.DrawImage(g.eqCacheImg, &op)
+	screen.DrawImage(g.eqCache.img, &op)
 }
 
 func (g *Game) drawEQContent(screen *ebiten.Image, topY int, focused bool) {

@@ -222,11 +222,11 @@ func TestPanelCachesHitOnVisualizerOnlyUpdates(t *testing.T) {
 
 	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
 	g.Draw(screen)
-	if !g.plCacheValid || !g.eqCacheValid {
-		t.Fatalf("expected panel caches valid after first Draw: pl=%v eq=%v", g.plCacheValid, g.eqCacheValid)
+	if g.plCache.dirty || g.eqCache.dirty {
+		t.Fatalf("expected panel caches clean after first Draw: plDirty=%v eqDirty=%v", g.plCache.dirty, g.eqCache.dirty)
 	}
-	plKey := g.plCacheKey
-	eqKey := g.eqCacheKey
+	plRedraws := g.plCache.redraws
+	eqRedraws := g.eqCache.redraws
 
 	// Simulate visualizer-only update while staying within the same second.
 	g.visEpoch++
@@ -234,11 +234,11 @@ func TestPanelCachesHitOnVisualizerOnlyUpdates(t *testing.T) {
 	if g.drawCount != 2 {
 		t.Fatalf("drawCount = %d, want 2", g.drawCount)
 	}
-	if !g.plCacheValid || g.plCacheKey != plKey {
-		t.Fatal("playlist cache was unexpectedly invalidated by visualizer update")
+	if g.plCache.dirty || g.plCache.redraws != plRedraws {
+		t.Fatalf("playlist cache was unexpectedly invalidated by visualizer update: redraws %d -> %d", plRedraws, g.plCache.redraws)
 	}
-	if !g.eqCacheValid || g.eqCacheKey != eqKey {
-		t.Fatal("EQ cache was unexpectedly invalidated by visualizer update")
+	if g.eqCache.dirty || g.eqCache.redraws != eqRedraws {
+		t.Fatalf("EQ cache was unexpectedly invalidated by visualizer update: redraws %d -> %d", eqRedraws, g.eqCache.redraws)
 	}
 }
 

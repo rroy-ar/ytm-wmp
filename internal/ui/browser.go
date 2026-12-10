@@ -667,12 +667,7 @@ func (g *Game) requestArtwork(tr model.Track) {
 		return
 	}
 	if b, ok := g.art.LookupMemory(vid); ok {
-		g.artPending[vid] = true
-		select {
-		case g.artResults <- artFetchResult{videoID: vid, url: thumbURL, bundle: b}:
-		default:
-			delete(g.artPending, vid)
-		}
+		g.storeArtTextures(vid, b)
 		return
 	}
 	if g.artPending[vid] {
@@ -1269,7 +1264,7 @@ func (g *Game) onBrowserRowClick(rowIdx int) {
 		idx := g.queueScroll + rowIdx
 		if idx >= 0 && idx < len(g.snap.Queue) {
 			if g.queueSelected == idx && g.ctrl != nil {
-				g.errText = ""
+				g.clearError()
 				g.ctrl.Send(playback.PlayIndex{Index: idx})
 			} else {
 				g.queueSelected = idx
@@ -1367,7 +1362,7 @@ func (g *Game) onBrowserPrimaryAction() {
 	}
 	if g.activeTab == browserTabQueue {
 		if g.ctrl != nil && g.queueSelected >= 0 && g.queueSelected < len(g.snap.Queue) {
-			g.errText = ""
+			g.clearError()
 			g.ctrl.Send(playback.PlayIndex{Index: g.queueSelected})
 		}
 		return
@@ -1411,7 +1406,17 @@ func (g *Game) queueCollection(col catalog.Collection) {
 		return
 	}
 	g.searchStatus = "Queuing " + truncateRunes(col.Title, 16) + "..."
+	g.wg.Add(1)
 	go func() {
+		defer g.wg.Done()
+		if g.sem != nil {
+			select {
+			case g.sem <- struct{}{}:
+				defer func() { <-g.sem }()
+			case <-g.ctx.Done():
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(g.ctx, 15*time.Second)
 		defer cancel()
 		detail, err := tc.BrowseCollection(ctx, col)
@@ -1442,6 +1447,9 @@ func (g *Game) onBrowserQueueAction() {
 	if g.activeTab == browserTabQueue {
 		if g.queueSelected >= 0 && g.queueSelected < len(g.snap.Queue) {
 			g.ctrl.Send(playback.RemoveIndices{Indices: []int{g.queueSelected}})
+			if g.queueSelected >= len(g.snap.Queue)-1 && g.queueSelected > 0 {
+				g.queueSelected--
+			}
 		}
 		return
 	}
@@ -1470,7 +1478,7 @@ func (g *Game) onBrowserImportAllAction() {
 		return
 	}
 	g.ctrl.Send(playback.Enqueue{Tracks: tracks})
-	g.errText = ""
+	g.clearError()
 	g.searchStatus = fmt.Sprintf("Queued %d tracks", len(tracks))
 }
 
@@ -1478,7 +1486,7 @@ func (g *Game) playTrack(tr model.Track) {
 	if g.ctrl == nil {
 		return
 	}
-	g.errText = ""
+	g.clearError()
 	g.ctrl.Send(playback.SetQueue{
 		Tracks:   []model.Track{tr},
 		Index:    0,
@@ -1640,7 +1648,7 @@ func (g *Game) computeBrowserRenderKey() browserRenderKey {
 			ffStatusOK:    g.ffmpegStatus.OK,
 			ffStatusVer:   g.ffmpegStatus.Version,
 			ffStatusPath:  toolStatusPath(g.ffmpegStatus),
-			toolChecking:  g.toolChecking,
+			toolChecking:  g.toolChecking(),
 			editTarget:    g.editTarget,
 			editText:      g.editField.Text(),
 			editCaret:     g.editField.Caret(),

@@ -76,12 +76,12 @@ type settingsState struct {
 	cacheBytes      int64
 	cacheStatsCh    chan cacheStatsResult
 
-	ytdlpStatus  ToolStatus
-	ffmpegStatus ToolStatus
-	toolChecker  ToolCheckFunc
-	toolCheckCh  chan ToolStatus
-	toolChecking bool
-	toolApplier  func(ytdlpPath, ffmpegPath string)
+	ytdlpStatus      ToolStatus
+	ffmpegStatus     ToolStatus
+	toolChecker      ToolCheckFunc
+	toolCheckCh      chan ToolStatus
+	toolCheckPending int
+	toolApplier      func(ytdlpPath, ffmpegPath string)
 
 	bufferApplier func(time.Duration)
 
@@ -142,7 +142,11 @@ func (g *Game) syncDependencyToasts() {
 	g.pushActionToast("deps", toastError, msg, "SETTINGS", "open_settings", 0)
 }
 
-func (g *Game) refreshCacheStatsAsync(toastMsg string) {
+func (g *Game) toolChecking() bool {
+	return g.toolCheckPending > 0
+}
+
+func (g *Game) runCacheOpAsync(toastMsg string, fn func(ArtworkAdmin) bool) {
 	admin, ok := g.art.(ArtworkAdmin)
 	if !ok || g.cacheStatsCh == nil {
 		return
@@ -150,12 +154,20 @@ func (g *Game) refreshCacheStatsAsync(toastMsg string) {
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
+		msg := ""
+		if fn == nil || fn(admin) {
+			msg = toastMsg
+		}
 		files, bytes, _ := admin.DiskStats()
 		select {
-		case g.cacheStatsCh <- cacheStatsResult{files: files, bytes: bytes, msg: toastMsg}:
+		case g.cacheStatsCh <- cacheStatsResult{files: files, bytes: bytes, msg: msg}:
 		case <-g.ctx.Done():
 		}
 	}()
+}
+
+func (g *Game) refreshCacheStatsAsync(toastMsg string) {
+	g.runCacheOpAsync(toastMsg, nil)
 }
 
 func (g *Game) drainSettingsResults() {
@@ -184,7 +196,9 @@ checkTools:
 				case "ffmpeg":
 					g.ffmpegStatus = st
 				}
-				g.toolChecking = false
+				if g.toolCheckPending > 0 {
+					g.toolCheckPending--
+				}
 				g.applyToolPaths()
 				g.syncDependencyToasts()
 				if st.OK {
@@ -218,7 +232,7 @@ func (g *Game) startToolCheckAsync(name, overridePath string) {
 	if g.toolChecker == nil || g.toolCheckCh == nil {
 		return
 	}
-	g.toolChecking = true
+	g.toolCheckPending++
 	g.wg.Add(1)
 	go func() {
 		defer g.wg.Done()
@@ -287,15 +301,17 @@ func (g *Game) setScale(scale float64) {
 	g.pushToast(toastInfo, "Display scale: "+formatScaleLabel(g.scale), defaultInfoToastTTL)
 }
 
-func (g *Game) cycleBufferMs() {
-	next := bufferPresetsMs[0]
-	for i, v := range bufferPresetsMs {
-		if v == g.bufferMs {
-			next = bufferPresetsMs[(i+1)%len(bufferPresetsMs)]
-			break
+func cycleIntPreset(cur int, presets []int) int {
+	for i, v := range presets {
+		if v == cur {
+			return presets[(i+1)%len(presets)]
 		}
 	}
-	g.bufferMs = next
+	return presets[0]
+}
+
+func (g *Game) cycleBufferMs() {
+	g.bufferMs = cycleIntPreset(g.bufferMs, bufferPresetsMs)
 	if g.bufferApplier != nil {
 		g.bufferApplier(time.Duration(g.bufferMs) * time.Millisecond)
 	}
@@ -308,54 +324,27 @@ func (g *Game) cycleBufferMs() {
 }
 
 func (g *Game) cycleCacheMaxMB() {
-	next := cacheMaxPresets[0]
-	for i, v := range cacheMaxPresets {
-		if v == g.cacheMaxMB {
-			next = cacheMaxPresets[(i+1)%len(cacheMaxPresets)]
-			break
-		}
-	}
-	g.cacheMaxMB = next
+	g.cacheMaxMB = cycleIntPreset(g.cacheMaxMB, cacheMaxPresets)
 	g.markConfigDirty()
 }
 
 func (g *Game) pruneArtworkCacheAsync() {
-	admin, ok := g.art.(ArtworkAdmin)
-	if !ok {
-		return
-	}
 	maxBytes := int64(g.cacheMaxMB) * 1024 * 1024
 	if maxBytes <= 0 {
 		g.pushToast(toastInfo, "Cache cap is unlimited", defaultInfoToastTTL)
 		return
 	}
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
+	g.runCacheOpAsync("Artwork cache pruned", func(admin ArtworkAdmin) bool {
 		_ = admin.PruneDisk(maxBytes)
-		files, bytes, _ := admin.DiskStats()
-		select {
-		case g.cacheStatsCh <- cacheStatsResult{files: files, bytes: bytes, msg: "Artwork cache pruned"}:
-		case <-g.ctx.Done():
-		}
-	}()
+		return true
+	})
 }
 
 func (g *Game) clearArtworkCacheAsync() {
-	admin, ok := g.art.(ArtworkAdmin)
-	if !ok {
-		return
-	}
-	g.wg.Add(1)
-	go func() {
-		defer g.wg.Done()
+	g.runCacheOpAsync("Artwork cache cleared", func(admin ArtworkAdmin) bool {
 		_ = admin.ClearDisk()
-		files, bytes, _ := admin.DiskStats()
-		select {
-		case g.cacheStatsCh <- cacheStatsResult{files: files, bytes: bytes, msg: "Artwork cache cleared"}:
-		case <-g.ctx.Done():
-		}
-	}()
+		return true
+	})
 }
 
 func (g *Game) resetToDevSkin() {
@@ -493,8 +482,8 @@ func (g *Game) handleSettingsKeys() bool {
 	return true
 }
 
-func appendSettingsWidgets(dst []Widget, dy int) []Widget {
-	return append(dst,
+func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
+	dst = append(dst,
 		Widget{ID: WidgetSettingsSkinPick, Bounds: offsetRect(SettingsSkinPickBounds, dy)},
 		Widget{ID: WidgetSettingsSkinDev, Bounds: offsetRect(SettingsSkinDevBounds, dy)},
 		Widget{ID: WidgetSettingsScale, Bounds: offsetRect(SettingsScaleBounds, dy)},
@@ -507,17 +496,22 @@ func appendSettingsWidgets(dst []Widget, dy int) []Widget {
 		Widget{ID: WidgetSettingsYTDLPClr, Bounds: offsetRect(SettingsYTDLPClrBounds, dy)},
 		Widget{ID: WidgetSettingsFFmpegEdit, Bounds: offsetRect(SettingsFFmpegEditBounds, dy)},
 		Widget{ID: WidgetSettingsFFmpegClr, Bounds: offsetRect(SettingsFFmpegClrBounds, dy)},
-		Widget{ID: WidgetSettingsInlineInput, Bounds: offsetRect(SettingsInlineInputBounds, dy)},
-		Widget{ID: WidgetSettingsInlineApply, Bounds: offsetRect(SettingsInlineApplyBounds, dy)},
-		Widget{ID: WidgetSettingsInlinePaste, Bounds: offsetRect(SettingsInlinePasteBounds, dy)},
-		Widget{ID: WidgetSettingsInlineCancel, Bounds: offsetRect(SettingsInlineCancelBounds, dy)},
 		Widget{ID: WidgetSettingsRecheck, Bounds: offsetRect(SettingsRecheckBounds, dy)},
 		Widget{ID: WidgetSettingsClose, Bounds: offsetRect(SettingsCloseBounds, dy)},
 	)
+	if editing {
+		dst = append(dst,
+			Widget{ID: WidgetSettingsInlineInput, Bounds: offsetRect(SettingsInlineInputBounds, dy)},
+			Widget{ID: WidgetSettingsInlineApply, Bounds: offsetRect(SettingsInlineApplyBounds, dy)},
+			Widget{ID: WidgetSettingsInlinePaste, Bounds: offsetRect(SettingsInlinePasteBounds, dy)},
+			Widget{ID: WidgetSettingsInlineCancel, Bounds: offsetRect(SettingsInlineCancelBounds, dy)},
+		)
+	}
+	return dst
 }
 
-func settingsWidgetsAt(dy int) []Widget {
-	return appendSettingsWidgets(make([]Widget, 0, 18), dy)
+func settingsWidgetsAt(dy int, editing bool) []Widget {
+	return appendSettingsWidgets(make([]Widget, 0, 18), dy, editing)
 }
 
 func (g *Game) onSettingsClick(id string) bool {
@@ -648,7 +642,7 @@ func (g *Game) drawSettings(screen *ebiten.Image, dy int) {
 
 	// 5. Bottom actions.
 	recheckLabel := "RECHECK TOOLS"
-	if g.toolChecking {
+	if g.toolChecking() {
 		recheckLabel = "CHECKING..."
 	}
 	g.drawButtonRect(screen, offsetRect(SettingsRecheckBounds, dy), WidgetSettingsRecheck, recheckLabel)

@@ -116,6 +116,7 @@ const (
 	WidgetBrowserImportAll   = "browser.import_all"
 	WidgetBrowserAutoplay    = "browser.autoplay"
 
+	WidgetToastBody    = "toast.body"
 	WidgetToastDismiss = "toast.dismiss"
 	WidgetToastAction  = "toast.action"
 
@@ -332,7 +333,7 @@ func (g *Game) appendBrowserWidgets(dst []Widget, plTop int) []Widget {
 		Widget{ID: WidgetBrowserModePL, Bounds: offsetRect(BrowserModePLBounds, dy)},
 	)
 	if g.showSettings {
-		return appendSettingsWidgets(dst, dy)
+		return appendSettingsWidgets(dst, dy, g.editTarget != editTargetNone)
 	}
 
 	dst = append(dst,

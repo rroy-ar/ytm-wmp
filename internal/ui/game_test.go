@@ -83,13 +83,13 @@ func TestPlaybackErrorEventBecomesVisibleTextAndClearsOnPlay(t *testing.T) {
 
 	ctrl.events <- playback.PlaybackError{Message: "yt-dlp not found"}
 	g.drainEvents()
-	if !strings.Contains(g.errText, "yt-dlp not found") {
-		t.Fatalf("errText = %q, want playback error", g.errText)
+	if !strings.Contains(g.errorMessage(), "yt-dlp not found") {
+		t.Fatalf("errorMessage = %q, want playback error", g.errorMessage())
 	}
 
 	g.onClick(WidgetPlay)
-	if g.errText != "" {
-		t.Fatalf("errText = %q, want cleared on Play", g.errText)
+	if g.errorMessage() != "" {
+		t.Fatalf("errorMessage = %q, want cleared on Play", g.errorMessage())
 	}
 }
 
@@ -777,6 +777,7 @@ type fakeAudioLifecycle struct {
 	initErr error
 	inits   int
 	closes  int
+	balance float64
 }
 
 func (c *fakeAudioLifecycle) Init() error {
@@ -790,6 +791,12 @@ func (c *fakeAudioLifecycle) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closes++
+}
+
+func (c *fakeAudioLifecycle) SetBalance(b float64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.balance = b
 }
 
 func (c *fakeAudioLifecycle) initCount() int {
@@ -817,7 +824,7 @@ func TestResetToDevSkinFallsBackToEmbeddedFS(t *testing.T) {
 
 	g.resetToDevSkin()
 	if g.skin == nil {
-		t.Fatalf("expected embedded dev-skin to load; errText=%q", g.errText)
+		t.Fatalf("expected embedded dev-skin to load; err=%q", g.errorMessage())
 	}
 	if g.skinPath != "" || g.skinName != "dev-skin" {
 		t.Fatalf("skinPath=%q skinName=%q, want empty path and dev-skin", g.skinPath, g.skinName)

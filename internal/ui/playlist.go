@@ -592,7 +592,7 @@ func (g *Game) onPlaylistClick(id string) bool {
 		return true
 	case WidgetPlaylistMiniPlay:
 		if g.ctrl != nil {
-			g.errText = ""
+			g.clearError()
 			g.ctrl.Send(playback.Play{})
 		}
 		return true
@@ -603,7 +603,7 @@ func (g *Game) onPlaylistClick(id string) bool {
 		return true
 	case WidgetPlaylistMiniStop:
 		if g.ctrl != nil {
-			g.errText = ""
+			g.clearError()
 			g.ctrl.Send(playback.Stop{})
 		}
 		return true
@@ -694,7 +694,7 @@ func (g *Game) runPlaylistAction(action string) {
 }
 
 func (g *Game) onPlaylistRowClick(idx int) {
-	g.onPlaylistRowClickAt(idx, time.Now(), isCtrlOrMetaPressed(), isShiftPressed())
+	g.onPlaylistRowClickAt(idx, g.currentTime(), isCtrlOrMetaPressed(), isShiftPressed())
 }
 
 func (g *Game) onPlaylistRowClickAt(idx int, now time.Time, ctrlHeld, shiftHeld bool) {
@@ -728,7 +728,7 @@ func (g *Game) onPlaylistRowClickAt(idx int, now time.Time, ctrlHeld, shiftHeld 
 	g.plSelected[idx] = true
 	g.plAnchor = idx
 	if g.plDoubleClick.Observe(idx, now) && g.ctrl != nil {
-		g.errText = ""
+		g.clearError()
 		g.ctrl.Send(playback.PlayIndex{Index: idx})
 	}
 }

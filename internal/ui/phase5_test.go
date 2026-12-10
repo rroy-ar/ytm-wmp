@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -296,12 +297,34 @@ func TestToastsAndMissingDependencyAlert(t *testing.T) {
 	}
 
 	g.setError("network failed")
-	if _, ok := g.activeToast(); !ok || g.errText == "" {
+	if _, ok := g.activeToast(); !ok || g.errorMessage() == "" {
 		t.Fatal("setError did not publish toast")
 	}
+	// Four transient info toasts must not evict the sticky error toast.
+	for i := 0; i < 4; i++ {
+		g.pushToast(toastInfo, fmt.Sprintf("info %d", i), time.Second)
+	}
+	if g.errorMessage() != "network failed" {
+		t.Fatalf("sticky error was evicted by info toasts: %q", g.errorMessage())
+	}
+	g.clearError()
+	if g.errorMessage() != "" {
+		t.Fatalf("clearError did not remove sticky error: %q", g.errorMessage())
+	}
+
+	g.setError("network failed 2")
 	g.onClick(WidgetToastDismiss)
-	if _, ok := g.activeToast(); ok || g.errText != "" {
-		t.Fatalf("dismiss did not clear error toast (errText=%q)", g.errText)
+	if g.errorMessage() != "" {
+		t.Fatalf("dismiss did not clear error toast (err=%q)", g.errorMessage())
+	}
+
+	// Toast body blocks clicks from passing through to underlying widgets.
+	g.pushToast(toastInfo, "blocking body", time.Second)
+	widgets := g.activeWidgets()
+	tItem, _ := g.activeToast()
+	box, _, _, _ := g.toastLayout(tItem)
+	if hit := topmostAt(box.Min.X+10, box.Min.Y+4, widgets); hit != WidgetToastBody {
+		t.Fatalf("toast body hit = %q, want %q", hit, WidgetToastBody)
 	}
 }
 
@@ -403,6 +426,30 @@ func TestSettingsScaleBufferCacheAndTools(t *testing.T) {
 	g.onClick(WidgetSettingsClose)
 	if g.showSettings {
 		t.Fatal("WidgetSettingsClose did not close Settings")
+	}
+
+	// Inline edit widgets must not be hit-testable when editTargetNone.
+	g.openSettings()
+	dy := g.browserDeltaY()
+	hit := topmostAt(SettingsInlinePasteBounds.Min.X+dy*0+2, SettingsInlinePasteBounds.Min.Y+dy+2, g.activeWidgets())
+	if hit == WidgetSettingsInlinePaste || hit == WidgetSettingsInlineApply || hit == WidgetSettingsInlineInput || hit == WidgetSettingsInlineCancel {
+		t.Fatalf("invisible inline widget %q was hit-testable when editTargetNone", hit)
+	}
+
+	// Parallel tool checks keep toolChecking() true until all complete.
+	g.recheckAllTools()
+	if g.toolCheckPending != 2 || !g.toolChecking() {
+		t.Fatalf("toolCheckPending = %d, want 2", g.toolCheckPending)
+	}
+	g.toolCheckCh <- ToolStatus{Name: "yt-dlp", OK: true}
+	g.drainSettingsResults()
+	if g.toolCheckPending != 1 || !g.toolChecking() {
+		t.Fatalf("toolChecking cleared prematurely after 1 of 2 checks: pending=%d", g.toolCheckPending)
+	}
+	g.toolCheckCh <- ToolStatus{Name: "ffmpeg", OK: true}
+	g.drainSettingsResults()
+	if g.toolCheckPending != 0 || g.toolChecking() {
+		t.Fatalf("toolChecking did not clear after 2 of 2 checks: pending=%d", g.toolCheckPending)
 	}
 }
 

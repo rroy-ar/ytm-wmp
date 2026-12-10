@@ -31,6 +31,7 @@ type toastItem struct {
 	actionLabel string
 	actionID    string
 	expiresAt   time.Time
+	sticky      bool
 }
 
 type toastState struct {
@@ -48,7 +49,7 @@ func (g *Game) pushActionToast(source string, kind toastKind, message, actionLab
 	}
 	var exp time.Time
 	if ttl > 0 {
-		exp = time.Now().Add(ttl)
+		exp = g.currentTime().Add(ttl)
 	}
 	item := toastItem{
 		source:      source,
@@ -57,6 +58,7 @@ func (g *Game) pushActionToast(source string, kind toastKind, message, actionLab
 		actionLabel: actionLabel,
 		actionID:    actionID,
 		expiresAt:   exp,
+		sticky:      ttl <= 0 && (kind == toastError || source == "error"),
 	}
 	if source != "" {
 		for i := range g.toasts {
@@ -68,8 +70,14 @@ func (g *Game) pushActionToast(source string, kind toastKind, message, actionLab
 	}
 	const maxToasts = 4
 	if len(g.toasts) >= maxToasts {
-		g.toasts = append(g.toasts[1:], item)
-		return
+		evictIdx := 0
+		for i, t := range g.toasts {
+			if !t.sticky {
+				evictIdx = i
+				break
+			}
+		}
+		g.toasts = append(g.toasts[:evictIdx], g.toasts[evictIdx+1:]...)
 	}
 	g.toasts = append(g.toasts, item)
 }
@@ -106,25 +114,23 @@ func (g *Game) activeToast() (toastItem, bool) {
 	if len(g.toasts) > 0 {
 		return g.toasts[len(g.toasts)-1], true
 	}
-	if g.errText != "" {
-		return toastItem{source: "error", kind: toastError, message: g.errText}, true
-	}
 	return toastItem{}, false
 }
 
+func (g *Game) errorMessage() string {
+	for i := len(g.toasts) - 1; i >= 0; i-- {
+		if g.toasts[i].source == "error" {
+			return g.toasts[i].message
+		}
+	}
+	return ""
+}
+
 func (g *Game) dismissActiveToast() bool {
-	if len(g.toasts) == 0 && g.errText == "" {
+	if len(g.toasts) == 0 {
 		return false
 	}
-	if len(g.toasts) > 0 {
-		top := g.toasts[len(g.toasts)-1]
-		g.toasts = g.toasts[:len(g.toasts)-1]
-		if top.source == "error" {
-			g.errText = ""
-		}
-		return true
-	}
-	g.errText = ""
+	g.toasts = g.toasts[:len(g.toasts)-1]
 	return true
 }
 
@@ -157,8 +163,11 @@ func (g *Game) appendToastWidgets(dst []Widget) []Widget {
 	if !ok {
 		return dst
 	}
-	_, dismissRect, actionRect, _ := g.toastLayout(t)
-	dst = append(dst, Widget{ID: WidgetToastDismiss, Bounds: dismissRect})
+	box, dismissRect, actionRect, _ := g.toastLayout(t)
+	dst = append(dst,
+		Widget{ID: WidgetToastBody, Bounds: box},
+		Widget{ID: WidgetToastDismiss, Bounds: dismissRect},
+	)
 	if !actionRect.Empty() {
 		dst = append(dst, Widget{ID: WidgetToastAction, Bounds: actionRect})
 	}
@@ -171,6 +180,8 @@ func (g *Game) toastWidgets() []Widget {
 
 func (g *Game) onToastClick(id string) bool {
 	switch id {
+	case WidgetToastBody:
+		return true
 	case WidgetToastDismiss:
 		g.dismissActiveToast()
 		return true

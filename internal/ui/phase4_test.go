@@ -78,11 +78,16 @@ func TestMainSlidersVolumeBalanceAndSeek(t *testing.T) {
 	g.updateMainSliders(MainVolumeBounds.Max.X, true)
 	g.updateMainSliders(MainVolumeBounds.Max.X, false)
 
-	// Simulate balance slider drag to center (should snap to 0).
+	// Simulate balance slider drag to left edge then center (should snap to 0 and wire sink).
+	sink := g.sink.(*fakeAudioLifecycle)
 	g.dragSlider = WidgetMainBalance
+	g.updateMainSliders(MainBalanceBounds.Min.X, true)
+	if sink.balance != -1 {
+		t.Fatalf("sink.balance at left edge = %v, want -1", sink.balance)
+	}
 	g.updateMainSliders(MainBalanceBounds.Min.X+MainBalanceBounds.Dx()/2, true)
-	if g.balance != 0 {
-		t.Fatalf("balance near center = %v, want 0", g.balance)
+	if g.balance != 0 || sink.balance != 0 {
+		t.Fatalf("balance near center = (%v, sink=%v), want 0", g.balance, sink.balance)
 	}
 	g.updateMainSliders(MainBalanceBounds.Min.X+MainBalanceBounds.Dx()/2, false)
 
@@ -371,8 +376,8 @@ func TestMainSkinButtonOpensPickerAndReloadsSkin(t *testing.T) {
 	if g.skinPath != wszPath {
 		t.Fatalf("skinPath = %q, want %q", g.skinPath, wszPath)
 	}
-	if g.errText != "" {
-		t.Fatalf("unexpected errText = %q", g.errText)
+	if g.errorMessage() != "" {
+		t.Fatalf("unexpected errorMessage = %q", g.errorMessage())
 	}
 	if g.view == nil || g.view.HasSprite(skin.PlayButton) {
 		t.Fatalf("new minimal skin view should not have cbuttons play sprite")
@@ -389,15 +394,15 @@ func TestMainSkinButtonOpensPickerAndReloadsSkin(t *testing.T) {
 	waitGameCondition(t, g, func() bool {
 		return calls.Load() == 2 && !g.skinPickActive
 	})
-	if g.skin != prevSkin || g.view != prevView || g.errText != "" {
-		t.Fatalf("cancel altered skin/view or set errText=%q", g.errText)
+	if g.skin != prevSkin || g.view != prevView || g.errorMessage() != "" {
+		t.Fatalf("cancel altered skin/view or set error=%q", g.errorMessage())
 	}
 
 	// 3. Selecting a modern/invalid skin reports an error and preserves current skin.
 	mode.Store(2)
 	g.onClick(WidgetMainSkin)
 	waitGameCondition(t, g, func() bool {
-		return g.errText != "" && !g.skinPickActive
+		return g.errorMessage() != "" && !g.skinPickActive
 	})
 	if g.skin != prevSkin || g.view != prevView {
 		t.Fatal("invalid skin replaced active skin")

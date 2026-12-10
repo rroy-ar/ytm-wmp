@@ -284,7 +284,6 @@ type Game struct {
 	transientMsg      string
 	transientUntil    time.Time
 
-	errText        string
 	startupWarning string
 	configSaver    *store.DebouncedSaver
 	widgetBuf      []Widget
@@ -332,6 +331,9 @@ func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink
 	g.initPlaylist()
 	g.initEQ()
 	g.initSettings()
+	if bs, ok := g.sink.(interface{ SetBalance(float64) }); ok {
+		bs.SetBalance(g.balance)
+	}
 	if g.configPath != "" {
 		g.configSaver = store.NewDebouncedSaver(g.configPath, store.DefaultSaveDebounce, nil)
 	}
@@ -658,23 +660,7 @@ func (g *Game) updateMainSliders(cursorX int, pressed bool) {
 			g.markConfigDirty()
 		}
 	case WidgetMainBalance:
-		ratio := sliderRatioX(cursorX, MainBalanceBounds, 14)
-		bal := ratio*2.0 - 1.0
-		if math.Abs(bal) < 0.06 {
-			bal = 0
-		}
-		if math.Abs(g.balance-bal) > 0.005 {
-			g.markConfigDirty()
-		}
-		g.balance = bal
-		switch {
-		case bal == 0:
-			g.setTransientStatus("BALANCE: CENTER")
-		case bal < 0:
-			g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% LEFT", int(math.Round(-bal*100))))
-		default:
-			g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% RIGHT", int(math.Round(bal*100))))
-		}
+		g.applyBalanceRatio(sliderRatioX(cursorX, MainBalanceBounds, 14))
 	case WidgetMainPosition:
 		if g.snap.Duration > 0 && g.snap.State != playback.StateIdle {
 			g.seekPreviewFrac = sliderRatioX(cursorX, MainPositionBounds, 29)
@@ -1548,14 +1534,34 @@ func (g *Game) drainEvents() {
 	}
 }
 
+func (g *Game) applyBalanceRatio(ratio float64) {
+	bal := ratio*2.0 - 1.0
+	if math.Abs(bal) < 0.06 {
+		bal = 0
+	}
+	if math.Abs(g.balance-bal) > 0.005 {
+		g.markConfigDirty()
+	}
+	g.balance = bal
+	if bs, ok := g.sink.(interface{ SetBalance(float64) }); ok {
+		bs.SetBalance(bal)
+	}
+	switch {
+	case bal == 0:
+		g.setTransientStatus("BALANCE: CENTER")
+	case bal < 0:
+		g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% LEFT", int(math.Round(-bal*100))))
+	default:
+		g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% RIGHT", int(math.Round(bal*100))))
+	}
+}
+
 func (g *Game) setError(msg string) {
-	g.errText = msg
 	g.pushActionToast("error", toastError, msg, "", "", 0)
 	slog.Error("playback failed", "err", msg)
 }
 
 func (g *Game) clearError() {
-	g.errText = ""
 	g.clearToastSource("error")
 }
 

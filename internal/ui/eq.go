@@ -230,23 +230,7 @@ func (g *Game) updateEQShadeDrag(cx int, pressed bool) {
 			g.markConfigDirty()
 		}
 	case WidgetEQShadeBal:
-		ratio := sliderRatioX(cx, image.Rect(164, 0, 206, 14), 3)
-		bal := ratio*2.0 - 1.0
-		if math.Abs(bal) < 0.06 {
-			bal = 0
-		}
-		if math.Abs(g.balance-bal) > 0.005 {
-			g.markConfigDirty()
-		}
-		g.balance = bal
-		switch {
-		case bal == 0:
-			g.setTransientStatus("BALANCE: CENTER")
-		case bal < 0:
-			g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% LEFT", int(math.Round(-bal*100))))
-		default:
-			g.setTransientStatus(fmt.Sprintf("BALANCE: %d%% RIGHT", int(math.Round(bal*100))))
-		}
+		g.applyBalanceRatio(sliderRatioX(cx, image.Rect(164, 0, 206, 14), 3))
 	}
 }
 

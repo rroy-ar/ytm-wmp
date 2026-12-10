@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"sync"
 	"time"
@@ -132,7 +133,8 @@ func New(ctrl Controller, opts ...Option) (*Server, error) {
 
 	subCh, unsub := s.ctrl.Subscribe()
 	s.unsub = unsub
-	go s.watchLoop(subCh)
+	initial := s.ctrl.Snapshot()
+	go s.watchLoop(initial, subCh)
 
 	slog.Info("mpris server started", "bus_name", s.busName)
 	return s, nil
@@ -222,9 +224,8 @@ func (s *Server) requestBusName() (string, error) {
 	return instanceName, nil
 }
 
-func (s *Server) watchLoop(subCh <-chan struct{}) {
+func (s *Server) watchLoop(prev playback.Snapshot, subCh <-chan struct{}) {
 	defer close(s.doneCh)
-	prev := s.ctrl.Snapshot()
 
 	for {
 		select {
@@ -296,15 +297,7 @@ func (p *playerObject) Pause() *dbus.Error {
 }
 
 func (p *playerObject) PlayPause() *dbus.Error {
-	snap := p.server.ctrl.Snapshot()
-	switch snap.State {
-	case playback.StatePlaying, playback.StateResolving, playback.StateSeeking:
-		p.server.ctrl.Send(playback.Pause{})
-	case playback.StatePaused:
-		p.server.ctrl.Send(playback.Resume{})
-	default:
-		p.server.ctrl.Send(playback.Play{})
-	}
+	p.server.ctrl.Send(playback.TogglePlayPause{})
 	return nil
 }
 
@@ -318,6 +311,18 @@ func (p *playerObject) Play() *dbus.Error {
 	return nil
 }
 
+const maxDurationMicros = math.MaxInt64 / int64(time.Microsecond)
+
+func durationFromMicros(us int64) (time.Duration, bool) {
+	if us > maxDurationMicros {
+		return time.Duration(math.MaxInt64), false
+	}
+	if us < -maxDurationMicros {
+		return time.Duration(math.MinInt64), false
+	}
+	return time.Duration(us) * time.Microsecond, true
+}
+
 // SeekOffset implements org.mpris.MediaPlayer2.Player.Seek (mapped via
 // ExportWithMap to avoid go vet's io.Seeker signature check).
 func (p *playerObject) SeekOffset(offsetUs int64) *dbus.Error {
@@ -325,15 +330,20 @@ func (p *playerObject) SeekOffset(offsetUs int64) *dbus.Error {
 	if !canSeek(snap) {
 		return nil
 	}
-	target := snap.Position + time.Duration(offsetUs)*time.Microsecond
-	if target < 0 {
-		target = 0
+	delta, ok := durationFromMicros(offsetUs)
+	if !ok {
+		if offsetUs > 0 {
+			p.server.ctrl.Send(playback.Next{})
+		} else {
+			p.server.ctrl.Send(playback.Seek{Position: 0})
+		}
+		return nil
 	}
-	if snap.Duration > 0 && target > snap.Duration {
+	if snap.Duration > 0 && snap.Position >= 0 && delta > snap.Duration-snap.Position {
 		p.server.ctrl.Send(playback.Next{})
 		return nil
 	}
-	p.server.ctrl.Send(playback.Seek{Position: target})
+	p.server.ctrl.Send(playback.SeekRelative{Delta: delta})
 	return nil
 }
 
@@ -345,7 +355,7 @@ func (p *playerObject) SetPosition(trackID dbus.ObjectPath, positionUs int64) *d
 	if trackID != trackObjectPath(snap.Track.ID) {
 		return nil
 	}
-	if positionUs < 0 {
+	if positionUs < 0 || positionUs > maxDurationMicros {
 		return nil
 	}
 	target := time.Duration(positionUs) * time.Microsecond

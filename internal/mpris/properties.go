@@ -140,13 +140,7 @@ func trackMetadata(snap playback.Snapshot) map[string]dbus.Variant {
 }
 
 func canGoNext(snap playback.Snapshot) bool {
-	if len(snap.Queue) == 0 {
-		return false
-	}
-	if snap.Autoplay || snap.Repeat != playback.RepeatOff || snap.Shuffle {
-		return true
-	}
-	return snap.Index >= 0 && snap.Index < len(snap.Queue)-1
+	return snap.CanGoNext
 }
 
 func canGoPrevious(snap playback.Snapshot) bool {
@@ -200,10 +194,10 @@ func metadataEqual(a, b playback.Snapshot) bool {
 	if bDur <= 0 {
 		bDur = b.Track.Duration
 	}
-	return a.Track.ID == b.Track.ID &&
-		a.Track.Title == b.Track.Title &&
-		a.Track.Artist == b.Track.Artist &&
-		a.Track.Album == b.Track.Album &&
+	return strings.TrimSpace(a.Track.ID) == strings.TrimSpace(b.Track.ID) &&
+		strings.TrimSpace(a.Track.Title) == strings.TrimSpace(b.Track.Title) &&
+		strings.TrimSpace(a.Track.Artist) == strings.TrimSpace(b.Track.Artist) &&
+		strings.TrimSpace(a.Track.Album) == strings.TrimSpace(b.Track.Album) &&
 		aDur == bDur &&
 		trackArtURL(a.Track) == trackArtURL(b.Track)
 }
@@ -245,12 +239,38 @@ func diffPlayerProperties(prev, cur playback.Snapshot) (map[string]dbus.Variant,
 		changed["CanSeek"] = dbus.MakeVariant(v)
 	}
 
-	seeked := cur.State == playback.StateSeeking && (prev.State != playback.StateSeeking || prev.Position != cur.Position)
+	seeked := cur.SeekSeq != prev.SeekSeq
 	return changed, seeked
 }
 
 type propsObject struct {
 	server *Server
+}
+
+var (
+	supportedURISchemes = []string{"http", "https"}
+	supportedMIMETypes  = []string{}
+)
+
+func (p *propsObject) getRootProperty(property string) (dbus.Variant, *dbus.Error) {
+	switch property {
+	case "CanQuit":
+		return dbus.MakeVariant(p.server.onQuit != nil), nil
+	case "CanRaise":
+		return dbus.MakeVariant(false), nil
+	case "HasTrackList":
+		return dbus.MakeVariant(false), nil
+	case "Identity":
+		return dbus.MakeVariant(p.server.identity), nil
+	case "DesktopEntry":
+		return dbus.MakeVariant(p.server.desktopEntry), nil
+	case "SupportedUriSchemes":
+		return dbus.MakeVariant(supportedURISchemes), nil
+	case "SupportedMimeTypes":
+		return dbus.MakeVariant(supportedMIMETypes), nil
+	default:
+		return dbus.Variant{}, errUnknownProperty
+	}
 }
 
 func (p *propsObject) rootProperties() map[string]dbus.Variant {
@@ -260,8 +280,45 @@ func (p *propsObject) rootProperties() map[string]dbus.Variant {
 		"HasTrackList":        dbus.MakeVariant(false),
 		"Identity":            dbus.MakeVariant(p.server.identity),
 		"DesktopEntry":        dbus.MakeVariant(p.server.desktopEntry),
-		"SupportedUriSchemes": dbus.MakeVariant([]string{"http", "https"}),
-		"SupportedMimeTypes":  dbus.MakeVariant([]string{}),
+		"SupportedUriSchemes": dbus.MakeVariant(supportedURISchemes),
+		"SupportedMimeTypes":  dbus.MakeVariant(supportedMIMETypes),
+	}
+}
+
+func (p *propsObject) getPlayerProperty(snap playback.Snapshot, property string) (dbus.Variant, *dbus.Error) {
+	switch property {
+	case "PlaybackStatus":
+		return dbus.MakeVariant(playbackStatus(snap.State)), nil
+	case "LoopStatus":
+		return dbus.MakeVariant(loopStatus(snap.Repeat)), nil
+	case "Rate":
+		return dbus.MakeVariant(1.0), nil
+	case "Shuffle":
+		return dbus.MakeVariant(snap.Shuffle), nil
+	case "Metadata":
+		return dbus.MakeVariant(trackMetadata(snap)), nil
+	case "Volume":
+		return dbus.MakeVariant(clampVolume(snap.Volume)), nil
+	case "Position":
+		return dbus.MakeVariant(snap.Position.Microseconds()), nil
+	case "MinimumRate":
+		return dbus.MakeVariant(1.0), nil
+	case "MaximumRate":
+		return dbus.MakeVariant(1.0), nil
+	case "CanGoNext":
+		return dbus.MakeVariant(canGoNext(snap)), nil
+	case "CanGoPrevious":
+		return dbus.MakeVariant(canGoPrevious(snap)), nil
+	case "CanPlay":
+		return dbus.MakeVariant(canPlay(snap)), nil
+	case "CanPause":
+		return dbus.MakeVariant(canPause(snap)), nil
+	case "CanSeek":
+		return dbus.MakeVariant(canSeek(snap)), nil
+	case "CanControl":
+		return dbus.MakeVariant(true), nil
+	default:
+		return dbus.Variant{}, errUnknownProperty
 	}
 }
 
@@ -288,16 +345,9 @@ func (p *propsObject) playerProperties(snap playback.Snapshot) map[string]dbus.V
 func (p *propsObject) Get(iface, property string) (dbus.Variant, *dbus.Error) {
 	switch iface {
 	case rootInterface:
-		if v, ok := p.rootProperties()[property]; ok {
-			return v, nil
-		}
-		return dbus.Variant{}, errUnknownProperty
+		return p.getRootProperty(property)
 	case playerInterface:
-		snap := p.server.ctrl.Snapshot()
-		if v, ok := p.playerProperties(snap)[property]; ok {
-			return v, nil
-		}
-		return dbus.Variant{}, errUnknownProperty
+		return p.getPlayerProperty(p.server.ctrl.Snapshot(), property)
 	default:
 		return dbus.Variant{}, errUnknownInterface
 	}
@@ -316,7 +366,7 @@ func (p *propsObject) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error
 
 func (p *propsObject) Set(iface, property string, value dbus.Variant) *dbus.Error {
 	if iface == rootInterface {
-		if _, ok := p.rootProperties()[property]; ok {
+		if _, err := p.getRootProperty(property); err == nil {
 			return errReadOnlyProperty
 		}
 		return errUnknownProperty
@@ -356,7 +406,7 @@ func (p *propsObject) Set(iface, property string, value dbus.Variant) *dbus.Erro
 
 	case "Rate":
 		v, ok := value.Value().(float64)
-		if !ok || math.IsNaN(v) || v <= 0 {
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 			return errInvalidArgs
 		}
 		// Only 1.0x playback rate is supported (MinimumRate == MaximumRate == 1.0).

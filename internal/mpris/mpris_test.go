@@ -3,6 +3,7 @@ package mpris
 import (
 	"bufio"
 	"context"
+	"math"
 	"os/exec"
 	"strings"
 	"sync"
@@ -156,17 +157,10 @@ func TestPlayerMethods(t *testing.T) {
 	s := &Server{ctrl: fc}
 	p := &playerObject{server: s}
 
-	// PlayPause while playing -> Pause
+	// PlayPause delegates to atomic TogglePlayPause.
 	if err := p.PlayPause(); err != nil {
 		t.Fatalf("PlayPause err = %v", err)
 	}
-	// PlayPause while paused -> Resume
-	fc.setSnapshot(playback.Snapshot{State: playback.StatePaused, Track: tr, Queue: []model.Track{tr}})
-	_ = p.PlayPause()
-	// PlayPause while idle -> Play
-	fc.setSnapshot(playback.Snapshot{State: playback.StateIdle, Track: tr, Queue: []model.Track{tr}})
-	_ = p.PlayPause()
-
 	_ = p.Play()
 	_ = p.Pause()
 	_ = p.Stop()
@@ -174,32 +168,26 @@ func TestPlayerMethods(t *testing.T) {
 	_ = p.Previous()
 
 	cmds := fc.commands()
-	if len(cmds) != 8 {
-		t.Fatalf("got %d commands, want 8: %#v", len(cmds), cmds)
+	if len(cmds) != 6 {
+		t.Fatalf("got %d commands, want 6: %#v", len(cmds), cmds)
 	}
-	if _, ok := cmds[0].(playback.Pause); !ok {
-		t.Fatalf("cmds[0] = %T, want Pause", cmds[0])
+	if _, ok := cmds[0].(playback.TogglePlayPause); !ok {
+		t.Fatalf("cmds[0] = %T, want TogglePlayPause", cmds[0])
 	}
-	if _, ok := cmds[1].(playback.Resume); !ok {
-		t.Fatalf("cmds[1] = %T, want Resume", cmds[1])
+	if _, ok := cmds[1].(playback.Play); !ok {
+		t.Fatalf("cmds[1] = %T, want Play", cmds[1])
 	}
-	if _, ok := cmds[2].(playback.Play); !ok {
-		t.Fatalf("cmds[2] = %T, want Play", cmds[2])
+	if _, ok := cmds[2].(playback.Pause); !ok {
+		t.Fatalf("cmds[2] = %T, want Pause", cmds[2])
 	}
-	if _, ok := cmds[3].(playback.Play); !ok {
-		t.Fatalf("cmds[3] = %T, want Play", cmds[3])
+	if _, ok := cmds[3].(playback.Stop); !ok {
+		t.Fatalf("cmds[3] = %T, want Stop", cmds[3])
 	}
-	if _, ok := cmds[4].(playback.Pause); !ok {
-		t.Fatalf("cmds[4] = %T, want Pause", cmds[4])
+	if _, ok := cmds[4].(playback.Next); !ok {
+		t.Fatalf("cmds[4] = %T, want Next", cmds[4])
 	}
-	if _, ok := cmds[5].(playback.Stop); !ok {
-		t.Fatalf("cmds[5] = %T, want Stop", cmds[5])
-	}
-	if _, ok := cmds[6].(playback.Next); !ok {
-		t.Fatalf("cmds[6] = %T, want Next", cmds[6])
-	}
-	if _, ok := cmds[7].(playback.Prev); !ok {
-		t.Fatalf("cmds[7] = %T, want Prev", cmds[7])
+	if _, ok := cmds[5].(playback.Prev); !ok {
+		t.Fatalf("cmds[5] = %T, want Prev", cmds[5])
 	}
 }
 
@@ -215,17 +203,21 @@ func TestPlayerSeekSetPositionAndOpenUri(t *testing.T) {
 	})
 	p := &playerObject{server: &Server{ctrl: fc}}
 
-	// Seek +10s -> 30s
+	// Seek +10s -> SeekRelative(+10s)
 	_ = p.SeekOffset((10 * time.Second).Microseconds())
-	// Seek -50s -> clamped to 0
+	// Seek -50s -> SeekRelative(-50s)
 	_ = p.SeekOffset((-50 * time.Second).Microseconds())
 	// Seek past duration -> Next
 	_ = p.SeekOffset((50 * time.Second).Microseconds())
+	// Seek overflow + / - -> Next / Seek(0)
+	_ = p.SeekOffset(math.MaxInt64)
+	_ = p.SeekOffset(math.MinInt64)
 
 	// SetPosition with wrong track ID -> ignored
 	_ = p.SetPosition(trackObjectPath("otherTrack1"), (15 * time.Second).Microseconds())
-	// SetPosition with negative or > duration -> ignored
+	// SetPosition with negative, > maxDurationMicros, or > duration -> ignored
 	_ = p.SetPosition(trackObjectPath(tr.ID), -1)
+	_ = p.SetPosition(trackObjectPath(tr.ID), math.MaxInt64)
 	_ = p.SetPosition(trackObjectPath(tr.ID), (61 * time.Second).Microseconds())
 	// SetPosition valid -> Seek(15s)
 	_ = p.SetPosition(trackObjectPath(tr.ID), (15 * time.Second).Microseconds())
@@ -240,23 +232,29 @@ func TestPlayerSeekSetPositionAndOpenUri(t *testing.T) {
 	}
 
 	cmds := fc.commands()
-	if len(cmds) != 5 {
-		t.Fatalf("got %d commands, want 5: %#v", len(cmds), cmds)
+	if len(cmds) != 7 {
+		t.Fatalf("got %d commands, want 7: %#v", len(cmds), cmds)
 	}
-	if sk, ok := cmds[0].(playback.Seek); !ok || sk.Position != 30*time.Second {
-		t.Fatalf("cmds[0] = %#v, want Seek(30s)", cmds[0])
+	if sk, ok := cmds[0].(playback.SeekRelative); !ok || sk.Delta != 10*time.Second {
+		t.Fatalf("cmds[0] = %#v, want SeekRelative(10s)", cmds[0])
 	}
-	if sk, ok := cmds[1].(playback.Seek); !ok || sk.Position != 0 {
-		t.Fatalf("cmds[1] = %#v, want Seek(0)", cmds[1])
+	if sk, ok := cmds[1].(playback.SeekRelative); !ok || sk.Delta != -50*time.Second {
+		t.Fatalf("cmds[1] = %#v, want SeekRelative(-50s)", cmds[1])
 	}
 	if _, ok := cmds[2].(playback.Next); !ok {
 		t.Fatalf("cmds[2] = %#v, want Next", cmds[2])
 	}
-	if sk, ok := cmds[3].(playback.Seek); !ok || sk.Position != 15*time.Second {
-		t.Fatalf("cmds[3] = %#v, want Seek(15s)", cmds[3])
+	if _, ok := cmds[3].(playback.Next); !ok {
+		t.Fatalf("cmds[3] = %#v, want Next on MaxInt64", cmds[3])
 	}
-	if sq, ok := cmds[4].(playback.SetQueue); !ok || len(sq.Tracks) != 1 || sq.Tracks[0].ID != "dQw4w9WgXcQ" || !sq.AutoPlay {
-		t.Fatalf("cmds[4] = %#v, want SetQueue(dQw4w9WgXcQ, AutoPlay=true)", cmds[4])
+	if sk, ok := cmds[4].(playback.Seek); !ok || sk.Position != 0 {
+		t.Fatalf("cmds[4] = %#v, want Seek(0) on MinInt64", cmds[4])
+	}
+	if sk, ok := cmds[5].(playback.Seek); !ok || sk.Position != 15*time.Second {
+		t.Fatalf("cmds[5] = %#v, want Seek(15s)", cmds[5])
+	}
+	if sq, ok := cmds[6].(playback.SetQueue); !ok || len(sq.Tracks) != 1 || sq.Tracks[0].ID != "dQw4w9WgXcQ" || !sq.AutoPlay {
+		t.Fatalf("cmds[6] = %#v, want SetQueue(dQw4w9WgXcQ, AutoPlay=true)", cmds[6])
 	}
 }
 
@@ -264,15 +262,16 @@ func TestPropertiesGetSetAndDiff(t *testing.T) {
 	tr1 := model.Track{ID: "0wRYvsfhsR8", Title: "One", Artist: "Artist", Duration: 90 * time.Second}
 	tr2 := model.Track{ID: "dQw4w9WgXcQ", Title: "Two", Artist: "Artist2", Duration: 120 * time.Second}
 	fc := newFakeController(playback.Snapshot{
-		State:    playback.StatePlaying,
-		Track:    tr1,
-		Position: 12 * time.Second,
-		Duration: 90 * time.Second,
-		Volume:   0.75,
-		Queue:    []model.Track{tr1, tr2},
-		Index:    0,
-		Shuffle:  false,
-		Repeat:   playback.RepeatOff,
+		State:     playback.StatePlaying,
+		Track:     tr1,
+		Position:  12 * time.Second,
+		Duration:  90 * time.Second,
+		Volume:    0.75,
+		Queue:     []model.Track{tr1, tr2},
+		Index:     0,
+		Shuffle:   false,
+		Repeat:    playback.RepeatOff,
+		CanGoNext: true,
 	})
 	quitCalled := false
 	s := &Server{
@@ -312,8 +311,28 @@ func TestPropertiesGetSetAndDiff(t *testing.T) {
 	if err := props.Set(playerInterface, "LoopStatus", dbus.MakeVariant("Invalid")); err == nil {
 		t.Fatal("expected error for invalid LoopStatus")
 	}
+	if err := props.Set(playerInterface, "Rate", dbus.MakeVariant(math.Inf(1))); err == nil {
+		t.Fatal("expected error for +Inf Rate")
+	}
 	if err := props.Set(playerInterface, "PlaybackStatus", dbus.MakeVariant("Paused")); err == nil {
 		t.Fatal("expected read-only error for PlaybackStatus")
+	}
+
+	// CanGoNext comes directly from Snapshot (not re-computed from Shuffle).
+	v, err = props.Get(playerInterface, "CanGoNext")
+	if err != nil || !v.Value().(bool) {
+		t.Fatalf("CanGoNext = (%v, %v), want true", v, err)
+	}
+	fc.setSnapshot(playback.Snapshot{
+		Queue:     []model.Track{tr1},
+		Index:     0,
+		Shuffle:   true,
+		Repeat:    playback.RepeatOff,
+		CanGoNext: false,
+	})
+	v, err = props.Get(playerInterface, "CanGoNext")
+	if err != nil || v.Value().(bool) {
+		t.Fatalf("CanGoNext on 1-track shuffle without next = (%v, %v), want false", v, err)
 	}
 
 	cmds := fc.commands()
@@ -332,6 +351,13 @@ func TestPropertiesGetSetAndDiff(t *testing.T) {
 
 	// Diff: Position change alone must not emit PropertiesChanged
 	prev := fc.Snapshot()
+	prev.Track = tr1
+	prev.Duration = tr1.Duration
+	prev.Queue = []model.Track{tr1, tr2}
+	prev.Index = 0
+	prev.CanGoNext = true
+	prev.State = playback.StatePlaying
+	prev.Volume = 0.75
 	curPosOnly := prev
 	curPosOnly.Position = 25 * time.Second
 	changed, seeked := diffPlayerProperties(prev, curPosOnly)
@@ -339,13 +365,22 @@ func TestPropertiesGetSetAndDiff(t *testing.T) {
 		t.Fatalf("position-only diff = (%v, %v), want empty/false", changed, seeked)
 	}
 
-	// Diff: Seeking emits Seeked
+	// Diff: whitespace-padded metadata matching TrimSpace must not emit Metadata change
+	curSpaceOnly := prev
+	curSpaceOnly.Track.Title = " " + tr1.Title + " "
+	curSpaceOnly.Track.Artist = " " + tr1.Artist
+	changed, _ = diffPlayerProperties(prev, curSpaceOnly)
+	if _, hasMeta := changed["Metadata"]; hasMeta {
+		t.Fatalf("whitespace-only metadata diff unexpectedly emitted Metadata: %v", changed)
+	}
+
+	// Diff: SeekSeq increment emits Seeked even if State or Position stays identical
 	curSeek := prev
-	curSeek.State = playback.StateSeeking
+	curSeek.SeekSeq = prev.SeekSeq + 1
 	curSeek.Position = 45 * time.Second
 	changed, seeked = diffPlayerProperties(prev, curSeek)
 	if !seeked {
-		t.Fatal("expected seeked=true when entering StateSeeking")
+		t.Fatal("expected seeked=true when SeekSeq increments")
 	}
 	if _, hasPos := changed["Position"]; hasPos {
 		t.Fatal("Position must never be included in PropertiesChanged")
@@ -357,6 +392,7 @@ func TestPropertiesGetSetAndDiff(t *testing.T) {
 	curTrack.Track = tr2
 	curTrack.Duration = tr2.Duration
 	curTrack.Index = 1
+	curTrack.CanGoNext = false
 	curTrack.Volume = 0.5
 	changed, seeked = diffPlayerProperties(prev, curTrack)
 	if seeked {
@@ -490,8 +526,8 @@ func TestServerLivePrivateDBus(t *testing.T) {
 	if len(cmds) != 1 {
 		t.Fatalf("commands = %#v, want 1", cmds)
 	}
-	if _, ok := cmds[0].(playback.Play); !ok {
-		t.Fatalf("cmds[0] = %T, want Play", cmds[0])
+	if _, ok := cmds[0].(playback.TogglePlayPause); !ok {
+		t.Fatalf("cmds[0] = %T, want TogglePlayPause", cmds[0])
 	}
 
 	// Publish Playing -> expect PropertiesChanged.
@@ -515,11 +551,11 @@ func TestServerLivePrivateDBus(t *testing.T) {
 	if len(cmds) != 1 {
 		t.Fatalf("seek commands = %#v, want 1", cmds)
 	}
-	if sk, ok := cmds[0].(playback.Seek); !ok || sk.Position != 15*time.Second {
-		t.Fatalf("seek cmd = %#v, want Seek(15s)", cmds[0])
+	if sk, ok := cmds[0].(playback.SeekRelative); !ok || sk.Delta != 5*time.Second {
+		t.Fatalf("seek cmd = %#v, want SeekRelative(5s)", cmds[0])
 	}
 
-	// Publish Seeking -> expect Seeked signal.
+	// Publish Seeking with bumped SeekSeq -> expect Seeked signal.
 	fc.setSnapshot(playback.Snapshot{
 		State:    playback.StateSeeking,
 		Track:    tr,
@@ -528,6 +564,7 @@ func TestServerLivePrivateDBus(t *testing.T) {
 		Volume:   0.8,
 		Queue:    []model.Track{tr},
 		Index:    0,
+		SeekSeq:  1,
 	})
 	sig := waitSignal(t, sigCh, playerInterface+".Seeked")
 	if got := sig.Body[0].(int64); got != (42 * time.Second).Microseconds() {

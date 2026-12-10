@@ -331,6 +331,7 @@ func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink
 	g.initPlaylist()
 	g.initEQ()
 	g.initSettings()
+	g.initVisualizer()
 	if bs, ok := g.sink.(interface{ SetBalance(float64) }); ok {
 		bs.SetBalance(g.balance)
 	}

@@ -258,6 +258,77 @@ func TestPhase6BVisualizerTextureIdleAndVisibilitySkip(t *testing.T) {
 	g.Draw(screen)
 }
 
+func TestVisualizerOffStopsRedrawsAndUnfocusedDtScaling(t *testing.T) {
+	s, err := skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
+	if err != nil {
+		t.Fatalf("Open(dev skin) = %v", err)
+	}
+	samples := make([]float32, audio.VisFFTSize)
+	for i := range samples {
+		samples[i] = float32(math.Sin(2 * math.Pi * 1000.0 * float64(i) / float64(audio.SampleRate)))
+	}
+	sink := &fakeSeqVisSink{
+		fakeEQVisSink: fakeEQVisSink{samples: samples},
+		seq:           1,
+	}
+	ctrl := newFakeController()
+	ctrl.setSnapshot(playback.Snapshot{State: playback.StatePlaying})
+
+	g := NewGame(context.Background(), s, ctrl, sink)
+	defer g.Close()
+	if err := g.Update(); err != nil {
+		t.Fatal(err)
+	}
+	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
+	g.Draw(screen)
+
+	// Switching to visModeOff triggers 1 blank rasterize + draw, then 0 further epochs.
+	g.onClick(WidgetMainVis) // Oscilloscope
+	g.onClick(WidgetMainVis) // Off
+	if g.visMode != visModeOff {
+		t.Fatalf("visMode = %v, want visModeOff", g.visMode)
+	}
+	if err := g.Update(); err != nil {
+		t.Fatal(err)
+	}
+	g.Draw(screen)
+	epochOff := g.visEpoch
+	drawsOff := g.drawCount
+	for i := 0; i < 40; i++ {
+		if err := g.Update(); err != nil {
+			t.Fatal(err)
+		}
+		g.Draw(screen)
+	}
+	if g.visEpoch != epochOff || g.drawCount != drawsOff {
+		t.Fatalf("visModeOff redrew blank frames: epoch %d->%d, draws %d->%d", epochOff, g.visEpoch, drawsOff, g.drawCount)
+	}
+
+	// Unfocused 30Hz decay over 20 frames (10 steps at dt=2) matches focused 60Hz over 20 steps at dt=1.
+	gFocused := NewGame(context.Background(), nil, newFakeController(), nil)
+	defer gFocused.Close()
+	gUnfocused := NewGame(context.Background(), nil, newFakeController(), nil)
+	defer gUnfocused.Close()
+	for i := range gFocused.visBars {
+		gFocused.visBars[i] = 0.8
+		gFocused.visPeaks[i] = 0.9
+		gUnfocused.visBars[i] = 0.8
+		gUnfocused.visPeaks[i] = 0.9
+	}
+	gFocused.visNonZero = true
+	gUnfocused.visNonZero = true
+	for step := 0; step < 20; step++ {
+		gFocused.decayVisualizerStep(1.0)
+	}
+	for step := 0; step < 10; step++ {
+		gUnfocused.decayVisualizerStep(2.0)
+	}
+	if math.Abs(gFocused.visBars[0]-gUnfocused.visBars[0]) > 1e-9 || math.Abs(gFocused.visPeaks[0]-gUnfocused.visPeaks[0]) > 1e-9 {
+		t.Fatalf("dt-scaled decay mismatch: focused=(%.6f, %.6f) unfocused=(%.6f, %.6f)",
+			gFocused.visBars[0], gFocused.visPeaks[0], gUnfocused.visBars[0], gUnfocused.visPeaks[0])
+	}
+}
+
 func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 	s, err := skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
 	if err != nil {

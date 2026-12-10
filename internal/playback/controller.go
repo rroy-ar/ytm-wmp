@@ -385,53 +385,6 @@ func (workerEnded) isWorkerMsg()           {}
 func (workerRadioPrefetched) isWorkerMsg() {}
 func (workerRadio) isWorkerMsg()           {}
 
-type taskSlot struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-}
-
-func (s *taskSlot) start(parent context.Context, wg *sync.WaitGroup, fn func(context.Context)) {
-	s.cancelAsync()
-	ctx, cancel := context.WithCancel(parent)
-	done := make(chan struct{})
-	s.cancel = cancel
-	s.done = done
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		defer close(done)
-		fn(ctx)
-	}()
-}
-
-func (s *taskSlot) cancelAsync() {
-	if s.cancel != nil {
-		s.cancel()
-		s.cancel = nil
-	}
-	s.done = nil
-}
-
-func (s *taskSlot) stopAndWait() {
-	if s.cancel != nil {
-		s.cancel()
-	}
-	if s.done != nil {
-		<-s.done
-	}
-	s.cancel = nil
-	s.done = nil
-}
-
-func (s *taskSlot) clear() {
-	s.cancel = nil
-	s.done = nil
-}
-
-func (s *taskSlot) isActive() bool {
-	return s.done != nil
-}
-
 type actor struct {
 	ctrl *Controller
 	ctx  context.Context

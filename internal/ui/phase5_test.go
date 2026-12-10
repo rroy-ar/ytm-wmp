@@ -228,7 +228,7 @@ func TestBrowserQueueTabActions(t *testing.T) {
 		t.Fatalf("activeTab = %v, want browserTabQueue", g.activeTab)
 	}
 
-	// Select row 1 and move it up -> MoveTrack{1, 0}.
+	// Select row 1 and move it up -> MoveTracks{[1], 0}.
 	g.onClick(WidgetResultRow1)
 	if g.queueSelected != 1 {
 		t.Fatalf("queueSelected = %d, want 1", g.queueSelected)
@@ -242,8 +242,8 @@ func TestBrowserQueueTabActions(t *testing.T) {
 	if len(cmds) != 4 {
 		t.Fatalf("queue tab cmds = %#v, want 4", cmds)
 	}
-	if mv, ok := cmds[0].(playback.MoveTrack); !ok || mv.From != 1 || mv.To != 0 {
-		t.Fatalf("cmd[0] = %#v, want MoveTrack{1, 0}", cmds[0])
+	if mv, ok := cmds[0].(playback.MoveTracks); !ok || len(mv.Indices) != 1 || mv.Indices[0] != 1 || mv.Target != 0 {
+		t.Fatalf("cmd[0] = %#v, want MoveTracks{[1], 0}", cmds[0])
 	}
 	if pi, ok := cmds[1].(playback.PlayIndex); !ok || pi.Index != 0 {
 		t.Fatalf("cmd[1] = %#v, want PlayIndex{0}", cmds[1])

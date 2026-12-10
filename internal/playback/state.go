@@ -161,7 +161,6 @@ type SetQueue struct {
 }
 type Enqueue struct{ Tracks []model.Track }
 type RemoveIndices struct{ Indices []int }
-type MoveTrack struct{ From, To int }
 type MoveTracks struct {
 	Indices []int
 	Target  int
@@ -184,7 +183,6 @@ func (SetVolume) isCommand()     {}
 func (SetQueue) isCommand()      {}
 func (Enqueue) isCommand()       {}
 func (RemoveIndices) isCommand() {}
-func (MoveTrack) isCommand()     {}
 func (MoveTracks) isCommand()    {}
 func (SortQueue) isCommand()     {}
 func (UpdateTrack) isCommand()   {}

@@ -1009,13 +1009,13 @@ func (g *Game) onBrowserClick(id string) bool {
 		return true
 	case WidgetQueueMoveUp:
 		if g.ctrl != nil && g.queueSelected > 0 && g.queueSelected < len(g.snap.Queue) {
-			g.ctrl.Send(playback.MoveTrack{From: g.queueSelected, To: g.queueSelected - 1})
+			g.ctrl.Send(playback.MoveTracks{Indices: []int{g.queueSelected}, Target: g.queueSelected - 1})
 			g.queueSelected--
 		}
 		return true
 	case WidgetQueueMoveDown:
 		if g.ctrl != nil && g.queueSelected >= 0 && g.queueSelected+1 < len(g.snap.Queue) {
-			g.ctrl.Send(playback.MoveTrack{From: g.queueSelected, To: g.queueSelected + 1})
+			g.ctrl.Send(playback.MoveTracks{Indices: []int{g.queueSelected}, Target: g.queueSelected + 2})
 			g.queueSelected++
 		}
 		return true
@@ -1146,7 +1146,7 @@ func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) boo
 			if len(g.snap.Queue) == g.queueDragQueueLen && g.queueDragFrom >= 0 && g.queueDragFrom < len(g.snap.Queue) {
 				to, changed := singleTrackDropTarget(g.queueDragFrom, g.queueDragTarget, len(g.snap.Queue))
 				if changed && g.ctrl != nil {
-					g.ctrl.Send(playback.MoveTrack{From: g.queueDragFrom, To: to})
+					g.ctrl.Send(playback.MoveTracks{Indices: []int{g.queueDragFrom}, Target: g.queueDragTarget})
 					g.queueSelected = to
 				}
 			}

@@ -13,13 +13,15 @@ const maxHistory = 256
 // queue owns the track list, current index, play history, and shuffle bag.
 // It is used exclusively from the actor goroutine.
 type queue struct {
-	tracks  []model.Track
-	index   int
-	history []int
-	shuffle bool
-	repeat  RepeatMode
-	bag     []int
-	intn    func(int) int
+	tracks     []model.Track
+	cachedCopy []model.Track
+	rev        uint64
+	index      int
+	history    []int
+	shuffle    bool
+	repeat     RepeatMode
+	bag        []int
+	intn       func(int) int
 }
 
 func newQueue(intn func(int) int) *queue {
@@ -32,10 +34,18 @@ func newQueue(intn func(int) int) *queue {
 	}
 }
 
+func (q *queue) invalidateCopy() {
+	q.rev++
+	q.cachedCopy = nil
+}
+
+func (q *queue) Rev() uint64 { return q.rev }
+
 func (q *queue) Set(tracks []model.Track, index int) {
 	q.tracks = append([]model.Track(nil), tracks...)
 	q.history = nil
 	q.bag = nil
+	q.invalidateCopy()
 
 	if len(q.tracks) == 0 {
 		q.index = -1
@@ -56,6 +66,7 @@ func (q *queue) Enqueue(tracks []model.Track) {
 	}
 	oldLen := len(q.tracks)
 	q.tracks = append(q.tracks, tracks...)
+	q.invalidateCopy()
 
 	if q.index < 0 {
 		q.index = 0
@@ -112,46 +123,48 @@ func (q *queue) Select(index int) bool {
 	return true
 }
 
-// Next advances to the next track for a manual Next command.
-func (q *queue) Next() bool {
+func (q *queue) nextIndex(allowRefill bool) (int, bool) {
 	if len(q.tracks) == 0 {
-		return false
+		return -1, false
 	}
-
 	if q.shuffle {
 		if len(q.bag) == 0 {
 			if q.repeat != RepeatAll {
-				return false
+				return -1, false
+			}
+			if !allowRefill {
+				return 0, true
 			}
 			q.refillBagAvoiding(q.index)
 		}
 		if len(q.bag) == 0 {
-			return false
+			return -1, false
 		}
-		nextIdx := q.bag[0]
-		q.bag = q.bag[1:]
-		if q.index >= 0 {
-			q.pushHistory(q.index)
-		}
-		q.index = nextIdx
-		return true
+		return q.bag[0], true
 	}
-
 	if q.index+1 < len(q.tracks) {
-		if q.index >= 0 {
-			q.pushHistory(q.index)
-		}
-		q.index++
-		return true
+		return q.index + 1, true
 	}
 	if q.repeat == RepeatAll {
-		if q.index >= 0 {
-			q.pushHistory(q.index)
-		}
-		q.index = 0
-		return true
+		return 0, true
 	}
-	return false
+	return -1, false
+}
+
+// Next advances to the next track for a manual Next command.
+func (q *queue) Next() bool {
+	nextIdx, ok := q.nextIndex(true)
+	if !ok {
+		return false
+	}
+	if q.shuffle && len(q.bag) > 0 {
+		q.bag = q.bag[1:]
+	}
+	if q.index >= 0 {
+		q.pushHistory(q.index)
+	}
+	q.index = nextIdx
+	return true
 }
 
 // AutoAdvance advances after a track reaches natural EOF.
@@ -166,30 +179,30 @@ func (q *queue) AutoAdvance() bool {
 }
 
 // PeekNext returns the track that AutoAdvance would play next without advancing
-// the queue cursor.
+// the queue cursor. On RepeatAll shuffle wrap, it prepares the next bag so
+// prefetch matches the subsequent Next call.
 func (q *queue) PeekNext() (model.Track, bool) {
-	if len(q.tracks) == 0 || q.repeat == RepeatOne {
+	if q.repeat == RepeatOne {
 		return model.Track{}, false
 	}
-	if q.shuffle {
-		if len(q.bag) == 0 {
-			if q.repeat != RepeatAll {
-				return model.Track{}, false
-			}
-			q.refillBagAvoiding(q.index)
-		}
-		if len(q.bag) == 0 {
-			return model.Track{}, false
-		}
-		return q.tracks[q.bag[0]], true
+	nextIdx, ok := q.nextIndex(true)
+	if !ok {
+		return model.Track{}, false
 	}
-	if q.index+1 < len(q.tracks) {
-		return q.tracks[q.index+1], true
+	return q.tracks[nextIdx], true
+}
+
+// CanGoNext reports whether a manual Next command would advance (or trigger autoplay)
+// without mutating the queue or shuffle bag.
+func (q *queue) CanGoNext(autoplay bool) bool {
+	if len(q.tracks) == 0 {
+		return false
 	}
-	if q.repeat == RepeatAll {
-		return q.tracks[0], true
+	if autoplay {
+		return true
 	}
-	return model.Track{}, false
+	_, ok := q.nextIndex(false)
+	return ok
 }
 
 // Prev steps back through history, or to the previous index when history is empty.
@@ -223,7 +236,36 @@ func (q *queue) TracksCopy() []model.Track {
 	if len(q.tracks) == 0 {
 		return nil
 	}
-	return append([]model.Track(nil), q.tracks...)
+	if q.cachedCopy == nil {
+		q.cachedCopy = append([]model.Track(nil), q.tracks...)
+	}
+	return q.cachedCopy
+}
+
+func (q *queue) IDSet() map[string]struct{} {
+	set := make(map[string]struct{}, len(q.tracks))
+	for _, tr := range q.tracks {
+		if id := model.NormalizeTrackID(tr.ID); id != "" {
+			set[id] = struct{}{}
+		}
+	}
+	return set
+}
+
+func (q *queue) RecentIDs(curID string, limit int) map[string]struct{} {
+	recent := make(map[string]struct{}, limit+1)
+	if normCur := model.NormalizeTrackID(curID); normCur != "" {
+		recent[normCur] = struct{}{}
+	}
+	for i := len(q.history) - 1; i >= 0 && len(recent) < limit; i-- {
+		idx := q.history[i]
+		if idx >= 0 && idx < len(q.tracks) {
+			if id := model.NormalizeTrackID(q.tracks[idx].ID); id != "" {
+				recent[id] = struct{}{}
+			}
+		}
+	}
+	return recent
 }
 
 func (q *queue) Index() int    { return q.index }
@@ -231,6 +273,64 @@ func (q *queue) Len() int      { return len(q.tracks) }
 func (q *queue) Shuffle() bool { return q.shuffle }
 func (q *queue) Repeat() RepeatMode {
 	return q.repeat
+}
+
+func (q *queue) applyRemap(next []model.Track, oldToNew []int, resetCursor bool) {
+	oldLen := len(oldToNew)
+	q.tracks = next
+	q.invalidateCopy()
+
+	if len(q.tracks) == 0 {
+		q.index = -1
+		q.history = nil
+		q.bag = nil
+		return
+	}
+
+	if resetCursor {
+		if q.index >= 0 && q.index < oldLen {
+			nextCur := -1
+			for i := q.index + 1; i < oldLen; i++ {
+				if oldToNew[i] >= 0 {
+					nextCur = oldToNew[i]
+					break
+				}
+			}
+			if nextCur < 0 {
+				nextCur = len(q.tracks) - 1
+			}
+			q.index = nextCur
+		}
+	} else if q.index >= 0 && q.index < oldLen {
+		q.index = oldToNew[q.index]
+	}
+
+	if len(q.history) > 0 {
+		nextHist := q.history[:0]
+		for _, h := range q.history {
+			if h >= 0 && h < oldLen && oldToNew[h] >= 0 {
+				mapped := oldToNew[h]
+				if len(nextHist) == 0 || nextHist[len(nextHist)-1] != mapped {
+					nextHist = append(nextHist, mapped)
+				}
+			}
+		}
+		if len(nextHist) == 0 {
+			q.history = nil
+		} else {
+			q.history = nextHist
+		}
+	}
+
+	if q.shuffle && len(q.bag) > 0 {
+		nextBag := q.bag[:0]
+		for _, b := range q.bag {
+			if b >= 0 && b < oldLen && oldToNew[b] >= 0 && oldToNew[b] != q.index {
+				nextBag = append(nextBag, oldToNew[b])
+			}
+		}
+		q.bag = nextBag
+	}
 }
 
 // Remove deletes tracks at indices, remapping the current cursor, history, and
@@ -261,90 +361,14 @@ func (q *queue) Remove(indices []int) (changed, currentRemoved bool) {
 		newIdx[i] = len(kept)
 		kept = append(kept, tr)
 	}
-	q.tracks = kept
-
-	if len(q.tracks) == 0 {
-		currentRemoved = q.index >= 0
-		q.index = -1
-		q.history = nil
-		q.bag = nil
-		return true, currentRemoved
-	}
-
-	if q.index >= 0 && q.index < oldLen {
-		if removeSet[q.index] {
-			currentRemoved = true
-			// Pick the next surviving track after the removed position, or the last.
-			next := -1
-			for i := q.index + 1; i < oldLen; i++ {
-				if newIdx[i] >= 0 {
-					next = newIdx[i]
-					break
-				}
-			}
-			if next < 0 {
-				next = len(q.tracks) - 1
-			}
-			q.index = next
-		} else {
-			q.index = newIdx[q.index]
-		}
-	}
-
-	var nextHist []int
-	for _, h := range q.history {
-		if h >= 0 && h < oldLen && newIdx[h] >= 0 {
-			nextHist = append(nextHist, newIdx[h])
-		}
-	}
-	q.history = nextHist
-
-	if q.shuffle {
-		var nextBag []int
-		for _, b := range q.bag {
-			if b >= 0 && b < oldLen && newIdx[b] >= 0 && newIdx[b] != q.index {
-				nextBag = append(nextBag, newIdx[b])
-			}
-		}
-		q.bag = nextBag
-	}
+	currentRemoved = q.index >= 0 && q.index < oldLen && removeSet[q.index]
+	q.applyRemap(kept, newIdx, currentRemoved)
 	return true, currentRemoved
-}
-
-// Move shifts the track at from to index to while preserving the active track
-// selection.
-func (q *queue) Move(from, to int) bool {
-	if from == to || from < 0 || from >= len(q.tracks) || to < 0 || to >= len(q.tracks) {
-		return false
-	}
-	moved := q.tracks[from]
-	if from < to {
-		copy(q.tracks[from:to], q.tracks[from+1:to+1])
-		q.tracks[to] = moved
-		if q.index == from {
-			q.index = to
-		} else if q.index > from && q.index <= to {
-			q.index--
-		}
-	} else {
-		copy(q.tracks[to+1:from+1], q.tracks[to:from])
-		q.tracks[to] = moved
-		if q.index == from {
-			q.index = to
-		} else if q.index >= to && q.index < from {
-			q.index++
-		}
-	}
-	q.history = nil
-	if q.shuffle {
-		q.rebuildBag(q.index)
-	}
-	return true
 }
 
 // MoveTracks moves the tracks at indices (preserving their relative order) to
 // insertion slot target (0..len(tracks)) in the pre-move queue while keeping the
-// active track selected at its new index.
+// active track, history, and shuffle bag mapped to their new positions.
 func (q *queue) MoveTracks(indices []int, target int) bool {
 	n := len(q.tracks)
 	if n < 2 || len(indices) == 0 {
@@ -356,45 +380,84 @@ func (q *queue) MoveTracks(indices []int, target int) bool {
 		target = n
 	}
 
-	moveSet := make(map[int]bool, len(indices))
+	moveSet := make([]bool, n)
+	moveCount := 0
+	beforeTarget := 0
 	for _, idx := range indices {
-		if idx >= 0 && idx < n {
+		if idx >= 0 && idx < n && !moveSet[idx] {
 			moveSet[idx] = true
+			moveCount++
+			if idx < target {
+				beforeTarget++
+			}
 		}
 	}
-	if len(moveSet) == 0 || len(moveSet) == n {
+	if moveCount == 0 || moveCount == n {
 		return false
 	}
 
-	movedIdx := make([]int, 0, len(moveSet))
-	keptIdx := make([]int, 0, n-len(moveSet))
-	beforeTarget := 0
-	for i := 0; i < n; i++ {
+	insertAt := target - beforeTarget
+	nextTracks := make([]model.Track, n)
+	oldToNew := make([]int, n)
+
+	// Place kept items before insertAt, then moved items, then kept items after.
+	keptBefore := 0
+	movedOut := insertAt
+	keptAfter := insertAt + moveCount
+	changed := false
+	for i, tr := range q.tracks {
+		var newPos int
 		if moveSet[i] {
-			movedIdx = append(movedIdx, i)
-			if i < target {
-				beforeTarget++
-			}
+			newPos = movedOut
+			movedOut++
+		} else if keptBefore < insertAt {
+			newPos = keptBefore
+			keptBefore++
 		} else {
-			keptIdx = append(keptIdx, i)
+			newPos = keptAfter
+			keptAfter++
+		}
+		if newPos != i {
+			changed = true
+		}
+		nextTracks[newPos] = tr
+		oldToNew[i] = newPos
+	}
+	if !changed {
+		return false
+	}
+
+	q.applyRemap(nextTracks, oldToNew, false)
+	return true
+}
+
+// SortByTitle sorts queue tracks alphabetically by Artist then Title while
+// keeping the active track, history, and shuffle bag mapped to their new indices.
+func (q *queue) SortByTitle() bool {
+	n := len(q.tracks)
+	if n < 2 {
+		return false
+	}
+	type sortItem struct {
+		track model.Track
+		key   string
+		old   int
+	}
+	items := make([]sortItem, n)
+	for i, tr := range q.tracks {
+		items[i] = sortItem{
+			track: tr,
+			key:   strings.ToLower(trackSortKey(tr)),
+			old:   i,
 		}
 	}
-
-	insertAt := target - beforeTarget
-	if insertAt < 0 {
-		insertAt = 0
-	} else if insertAt > len(keptIdx) {
-		insertAt = len(keptIdx)
-	}
-
-	order := make([]int, 0, n)
-	order = append(order, keptIdx[:insertAt]...)
-	order = append(order, movedIdx...)
-	order = append(order, keptIdx[insertAt:]...)
+	sort.SliceStable(items, func(i, j int) bool {
+		return items[i].key < items[j].key
+	})
 
 	changed := false
-	for newPos, oldPos := range order {
-		if newPos != oldPos {
+	for i, it := range items {
+		if it.old != i {
 			changed = true
 			break
 		}
@@ -405,53 +468,11 @@ func (q *queue) MoveTracks(indices []int, target int) bool {
 
 	nextTracks := make([]model.Track, n)
 	oldToNew := make([]int, n)
-	for newPos, oldPos := range order {
-		nextTracks[newPos] = q.tracks[oldPos]
-		oldToNew[oldPos] = newPos
-	}
-	q.tracks = nextTracks
-	if q.index >= 0 && q.index < n {
-		q.index = oldToNew[q.index]
-	}
-	q.history = nil
-	if q.shuffle {
-		q.rebuildBag(q.index)
-	}
-	return true
-}
-
-// SortByTitle sorts queue tracks alphabetically by Artist then Title while
-// keeping the current track selected at its new index.
-func (q *queue) SortByTitle() bool {
-	if len(q.tracks) < 2 {
-		return false
-	}
-	type indexed struct {
-		track model.Track
-		old   int
-	}
-	items := make([]indexed, len(q.tracks))
-	for i, tr := range q.tracks {
-		items[i] = indexed{track: tr, old: i}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		a := strings.ToLower(trackSortKey(items[i].track))
-		b := strings.ToLower(trackSortKey(items[j].track))
-		return a < b
-	})
-
-	newIdx := make([]int, len(items))
 	for i, it := range items {
-		q.tracks[i] = it.track
-		newIdx[it.old] = i
+		nextTracks[i] = it.track
+		oldToNew[it.old] = i
 	}
-	if q.index >= 0 && q.index < len(newIdx) {
-		q.index = newIdx[q.index]
-	}
-	q.history = nil
-	if q.shuffle {
-		q.rebuildBag(q.index)
-	}
+	q.applyRemap(nextTracks, oldToNew, false)
 	return true
 }
 
@@ -469,32 +490,27 @@ func trackSortKey(tr model.Track) string {
 // UpdateTrack enriches matching tracks in the queue with non-empty metadata
 // fields from meta and reports whether any track changed.
 func (q *queue) UpdateTrack(meta model.Track) bool {
-	normMeta := normalizedTrackID(meta.ID)
+	normMeta := model.NormalizeTrackID(meta.ID)
 	if normMeta == "" {
 		return false
 	}
 	changed := false
 	for i := range q.tracks {
-		if !tracksMatchID(q.tracks[i].ID, meta.ID, normMeta) {
+		if !tracksMatchID(q.tracks[i].ID, normMeta) {
 			continue
 		}
 		if mergeTrackMetadata(&q.tracks[i], meta) {
 			changed = true
 		}
 	}
+	if changed {
+		q.invalidateCopy()
+	}
 	return changed
 }
 
-func normalizedTrackID(id string) string {
-	return model.NormalizeTrackID(id)
-}
-
-func tracksMatchID(existingID, rawMetaID, normMetaID string) bool {
-	if existingID == rawMetaID || strings.TrimSpace(existingID) == normMetaID {
-		return true
-	}
-	vid := model.VideoID(existingID)
-	return vid != "" && vid == normMetaID
+func tracksMatchID(existingID, normMetaID string) bool {
+	return normMetaID != "" && model.NormalizeTrackID(existingID) == normMetaID
 }
 
 func mergeTrackMetadata(dst *model.Track, src model.Track) bool {

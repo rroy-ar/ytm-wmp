@@ -344,8 +344,6 @@ func (a *actor) handleCommand(cmd Command) {
 		a.cmdEnqueue(c.Tracks)
 	case RemoveIndices:
 		a.cmdRemoveIndices(c.Indices)
-	case MoveTrack:
-		a.cmdMoveTrack(c.From, c.To)
 	case MoveTracks:
 		a.cmdMoveTracks(c.Indices, c.Target)
 	case SortQueue:
@@ -597,15 +595,6 @@ func (a *actor) cmdRemoveIndices(indices []int) {
 	a.publish()
 }
 
-func (a *actor) cmdMoveTrack(from, to int) {
-	if !a.q.Move(from, to) {
-		return
-	}
-	a.clearPrefetchState()
-	a.emit(QueueChanged{Len: a.q.Len(), Index: a.q.Index()})
-	a.publish()
-}
-
 func (a *actor) cmdMoveTracks(indices []int, target int) {
 	if !a.q.MoveTracks(indices, target) {
 		return
@@ -630,8 +619,8 @@ func (a *actor) cmdUpdateTrack(meta model.Track) {
 	}
 	a.publish()
 	if cur, ok := a.q.Current(); ok {
-		normMeta := normalizedTrackID(meta.ID)
-		if normMeta != "" && tracksMatchID(cur.ID, meta.ID, normMeta) {
+		normMeta := model.NormalizeTrackID(meta.ID)
+		if tracksMatchID(cur.ID, normMeta) {
 			a.emit(TrackChanged{Index: a.q.Index(), Track: cur})
 		}
 	}
@@ -953,34 +942,14 @@ func (a *actor) enqueueAndPlayRadio(tracks []model.Track) {
 }
 
 func (a *actor) queueIDSet() map[string]struct{} {
-	if len(a.q.tracks) == 0 {
-		return nil
-	}
-	out := make(map[string]struct{}, len(a.q.tracks))
-	for _, tr := range a.q.tracks {
-		if id := normalizedTrackID(tr.ID); id != "" {
-			out[id] = struct{}{}
-		}
-	}
-	return out
+	return a.q.IDSet()
 }
 
 func (a *actor) recentIDSet(seedID string) map[string]struct{} {
-	out := make(map[string]struct{}, recentAvoidWindow+1)
-	if id := normalizedTrackID(seedID); id != "" {
-		out[id] = struct{}{}
-	}
+	out := a.q.RecentIDs(seedID, recentAvoidWindow+1)
 	if cur, ok := a.q.Current(); ok {
-		if id := normalizedTrackID(cur.ID); id != "" {
+		if id := model.NormalizeTrackID(cur.ID); id != "" {
 			out[id] = struct{}{}
-		}
-	}
-	for i := len(a.q.history) - 1; i >= 0 && len(out) < recentAvoidWindow+1; i-- {
-		idx := a.q.history[i]
-		if idx >= 0 && idx < len(a.q.tracks) {
-			if id := normalizedTrackID(a.q.tracks[idx].ID); id != "" {
-				out[id] = struct{}{}
-			}
 		}
 	}
 	return out
@@ -990,7 +959,7 @@ func filterAutoplayTracks(tracks []model.Track, seedID string, queueSet, recentS
 	if len(tracks) == 0 {
 		return nil
 	}
-	seedNorm := normalizedTrackID(seedID)
+	seedNorm := model.NormalizeTrackID(seedID)
 	filter := func(exclude map[string]struct{}) []model.Track {
 		var out []model.Track
 		seen := make(map[string]struct{}, len(tracks))
@@ -998,7 +967,7 @@ func filterAutoplayTracks(tracks []model.Track, seedID string, queueSet, recentS
 			seen[seedNorm] = struct{}{}
 		}
 		for _, tr := range tracks {
-			id := normalizedTrackID(tr.ID)
+			id := model.NormalizeTrackID(tr.ID)
 			if id == "" {
 				continue
 			}

@@ -67,7 +67,7 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 	g, ctrl := newPlaylistDragGame(t, 5, false)
 	topY := g.plTop()
 
-	// Drag row 1 down past row 3 -> MoveTrack{From: 1, To: 3}.
+	// Drag row 1 down past row 3 -> MoveTracks{Indices: [1], Target: 4}.
 	x, yStart := playlistRowPoint(topY, 1, 6)
 	_, suppress := stepPlaylistDragInput(g, topY, x, yStart, true)
 	if suppress {
@@ -77,7 +77,7 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 		t.Fatalf("after press: armed=%v active=%v, want true, false", g.plDragArmed, g.plDragActive)
 	}
 
-	// Move past threshold to bottom edge of row 3 (slot 4 -> To=3).
+	// Move past threshold to bottom edge of row 3 (slot 4).
 	_, yEnd := playlistRowPoint(topY, 3, 10)
 	stepPlaylistDragInput(g, topY, x, yEnd, true)
 	if !g.plDragActive || g.plDragTarget != 4 {
@@ -94,15 +94,15 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 	if len(cmds) != 1 {
 		t.Fatalf("cmds = %#v, want 1", cmds)
 	}
-	mv, ok := cmds[0].(playback.MoveTrack)
-	if !ok || mv.From != 1 || mv.To != 3 {
-		t.Fatalf("cmd = %#v, want MoveTrack{From: 1, To: 3}", cmds[0])
+	mv, ok := cmds[0].(playback.MoveTracks)
+	if !ok || !reflect.DeepEqual(mv.Indices, []int{1}) || mv.Target != 4 {
+		t.Fatalf("cmd = %#v, want MoveTracks{Indices:[1], Target:4}", cmds[0])
 	}
 	if !g.plSelected[3] || len(g.plSelected) != 1 || g.plAnchor != 3 {
 		t.Fatalf("selection after drop = %v anchor=%d, want {3} anchor=3", g.plSelected, g.plAnchor)
 	}
 
-	// Drag row 3 up above row 0 -> MoveTrack{From: 3, To: 0}.
+	// Drag row 3 up above row 0 -> MoveTracks{Indices:[3], Target:0}.
 	_, yStartUp := playlistRowPoint(topY, 3, 6)
 	stepPlaylistDragInput(g, topY, x, yStartUp, true)
 	_, yEndUp := playlistRowPoint(topY, 0, 2)
@@ -119,9 +119,9 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 	if len(cmds) != 2 {
 		t.Fatalf("cmds = %#v, want 2", cmds)
 	}
-	mv2, ok := cmds[1].(playback.MoveTrack)
-	if !ok || mv2.From != 3 || mv2.To != 0 {
-		t.Fatalf("cmd[1] = %#v, want MoveTrack{From: 3, To: 0}", cmds[1])
+	mv2, ok := cmds[1].(playback.MoveTracks)
+	if !ok || !reflect.DeepEqual(mv2.Indices, []int{3}) || mv2.Target != 0 {
+		t.Fatalf("cmd[1] = %#v, want MoveTracks{Indices:[3], Target:0}", cmds[1])
 	}
 }
 
@@ -157,7 +157,7 @@ func TestPlaylistDragMultiSelectAndUnselectedRow(t *testing.T) {
 		t.Fatalf("selection after multi-drop = %v anchor=%d, want {4,5} anchor=5", g.plSelected, g.plAnchor)
 	}
 
-	// Dragging an unselected row (0) replaces selection with just {0} and sends MoveTrack.
+	// Dragging an unselected row (0) replaces selection with just {0} and sends MoveTracks.
 	_, yUnselected := playlistRowPoint(topY, 0, 6)
 	stepPlaylistDragInput(g, topY, x, yUnselected, true)
 	_, yDest := playlistRowPoint(topY, 2, 10)
@@ -168,9 +168,9 @@ func TestPlaylistDragMultiSelectAndUnselectedRow(t *testing.T) {
 	if len(cmds) != 2 {
 		t.Fatalf("cmds = %#v, want 2", cmds)
 	}
-	mv, ok := cmds[1].(playback.MoveTrack)
-	if !ok || mv.From != 0 || mv.To != 2 {
-		t.Fatalf("cmd[1] = %#v, want MoveTrack{From:0, To:2}", cmds[1])
+	mv, ok := cmds[1].(playback.MoveTracks)
+	if !ok || !reflect.DeepEqual(mv.Indices, []int{0}) || mv.Target != 3 {
+		t.Fatalf("cmd[1] = %#v, want MoveTracks{Indices:[0], Target:3}", cmds[1])
 	}
 	if !g.plSelected[2] || len(g.plSelected) != 1 {
 		t.Fatalf("selection after dragging unselected row = %v, want {2}", g.plSelected)
@@ -314,14 +314,14 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 		t.Fatalf("plDragTarget at top edge = %d, want 0", g.plDragTarget)
 	}
 
-	// Release at top -> MoveTrack{From: 2, To: 0} and cache stabilizes.
+	// Release at top -> MoveTracks{Indices:[2], Target:0} and cache stabilizes.
 	stepPlaylistDragInput(g, topY, x, yAbove, false)
 	cmds := ctrl.sentCommands()
 	if len(cmds) != 1 {
 		t.Fatalf("cmds = %#v, want 1", cmds)
 	}
-	if mv, ok := cmds[0].(playback.MoveTrack); !ok || mv.From != 2 || mv.To != 0 {
-		t.Fatalf("cmd = %#v, want MoveTrack{From:2, To:0}", cmds[0])
+	if mv, ok := cmds[0].(playback.MoveTracks); !ok || !reflect.DeepEqual(mv.Indices, []int{2}) || mv.Target != 0 {
+		t.Fatalf("cmd = %#v, want MoveTracks{Indices:[2], Target:0}", cmds[0])
 	}
 
 	g.Draw(screen)
@@ -356,7 +356,7 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	g.Draw(screen)
 	initialKey := g.browserCacheKey
 
-	// 1. Drag row 1 down past row 4 (slot 5 -> MoveTrack{From: 1, To: 4}) and suppress click.
+	// 1. Drag row 1 down past row 4 (slot 5 -> MoveTracks{[1], 5}) and suppress click.
 	x, yStart := browserQueueRowPoint(dy, 1, 11)
 	stepBrowserQueueDragInput(g, dy, x, yStart, true)
 	if !g.queueDragArmed || g.queueDragActive {
@@ -381,11 +381,11 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	if len(cmds) != 1 {
 		t.Fatalf("cmds = %#v, want 1", cmds)
 	}
-	if mv, ok := cmds[0].(playback.MoveTrack); !ok || mv.From != 1 || mv.To != 4 || g.queueSelected != 4 {
-		t.Fatalf("cmd = %#v queueSelected=%d, want MoveTrack{1,4} and queueSelected=4", cmds[0], g.queueSelected)
+	if mv, ok := cmds[0].(playback.MoveTracks); !ok || !reflect.DeepEqual(mv.Indices, []int{1}) || mv.Target != 5 || g.queueSelected != 4 {
+		t.Fatalf("cmd = %#v queueSelected=%d, want MoveTracks{[1], 5} and queueSelected=4", cmds[0], g.queueSelected)
 	}
 
-	// 2. Drag row 3 up above row 0 -> MoveTrack{From: 3, To: 0}.
+	// 2. Drag row 3 up above row 0 -> MoveTracks{[3], 0}.
 	_, yRow3 := browserQueueRowPoint(dy, 3, 11)
 	stepBrowserQueueDragInput(g, dy, x, yRow3, true)
 	_, yRow0Top := browserQueueRowPoint(dy, 0, 3)
@@ -398,8 +398,8 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	if len(cmds) != 2 {
 		t.Fatalf("cmds = %#v, want 2", cmds)
 	}
-	if mv, ok := cmds[1].(playback.MoveTrack); !ok || mv.From != 3 || mv.To != 0 {
-		t.Fatalf("cmd[1] = %#v, want MoveTrack{3, 0}", cmds[1])
+	if mv, ok := cmds[1].(playback.MoveTracks); !ok || !reflect.DeepEqual(mv.Indices, []int{3}) || mv.Target != 0 {
+		t.Fatalf("cmd[1] = %#v, want MoveTracks{[3], 0}", cmds[1])
 	}
 
 	// 3. No-op drop emits no command and suppresses click.

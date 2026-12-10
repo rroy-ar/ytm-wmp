@@ -212,27 +212,27 @@ func TestQueueMovePreservesCurrentIndex(t *testing.T) {
 	q.Set([]model.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}}, 1) // current: b
 
 	// Move c (2) up to 0 -> [c, a, b], current b moves to 2.
-	if !q.Move(2, 0) {
-		t.Fatal("Move(2, 0) = false")
+	if !q.MoveTracks([]int{2}, 0) {
+		t.Fatal("MoveTracks([2], 0) = false")
 	}
 	if q.Index() != 2 || q.tracks[0].ID != "c" || q.tracks[2].ID != "b" {
-		t.Fatalf("after Move(2,0): idx=%d tracks=%v", q.Index(), q.tracks)
+		t.Fatalf("after MoveTracks([2],0): idx=%d tracks=%v", q.Index(), q.tracks)
 	}
 
 	// Move current b (2) up to 1 -> [c, b, a], current moves to 1.
-	if !q.Move(2, 1) {
-		t.Fatal("Move(2, 1) = false")
+	if !q.MoveTracks([]int{2}, 1) {
+		t.Fatal("MoveTracks([2], 1) = false")
 	}
 	if q.Index() != 1 || q.tracks[1].ID != "b" {
-		t.Fatalf("after Move(2,1): idx=%d tracks=%v", q.Index(), q.tracks)
+		t.Fatalf("after MoveTracks([2],1): idx=%d tracks=%v", q.Index(), q.tracks)
 	}
 
-	// Move c (0) down to 2 -> [b, a, c], current moves to 0.
-	if !q.Move(0, 2) {
-		t.Fatal("Move(0, 2) = false")
+	// Move c (0) down to end (slot 3) -> [b, a, c], current moves to 0.
+	if !q.MoveTracks([]int{0}, 3) {
+		t.Fatal("MoveTracks([0], 3) = false")
 	}
 	if q.Index() != 0 || q.tracks[0].ID != "b" || q.tracks[2].ID != "c" {
-		t.Fatalf("after Move(0,2): idx=%d tracks=%v", q.Index(), q.tracks)
+		t.Fatalf("after MoveTracks([0],3): idx=%d tracks=%v", q.Index(), q.tracks)
 	}
 }
 
@@ -314,5 +314,82 @@ func TestQueueMoveTracks(t *testing.T) {
 		if b == qs.Index() {
 			t.Fatalf("shuffled bag contains active index %d: %v", qs.Index(), qs.bag)
 		}
+	}
+}
+
+func TestQueueRemapPreservesHistoryShuffleBagAndCoW(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 10))
+	q := newQueue(rng.IntN)
+	q.Set([]model.Track{
+		{ID: "d", Title: "Delta"},
+		{ID: "a", Title: "Alpha"},
+		{ID: "c", Title: "Charlie"},
+		{ID: "b", Title: "Bravo"},
+	}, 0)
+	q.SetShuffle(true)
+	if !q.Next() { // plays one track, pushes idx 0 ("d") to history
+		t.Fatal("Next = false")
+	}
+	curBefore, _ := q.Current()
+	bagLenBefore := len(q.bag)
+
+	// Reordering preserves history and remaining bag length.
+	if !q.MoveTracks([]int{0}, 4) {
+		t.Fatal("MoveTracks = false")
+	}
+	if len(q.history) != 1 || q.tracks[q.history[0]].ID != "d" {
+		t.Fatalf("history lost/corrupted across MoveTracks: %v", q.history)
+	}
+	if len(q.bag) != bagLenBefore {
+		t.Fatalf("bag len changed across MoveTracks: %d -> %d", bagLenBefore, len(q.bag))
+	}
+
+	// Sorting preserves history/bag and returns false when already sorted.
+	if !q.SortByTitle() {
+		t.Fatal("SortByTitle = false")
+	}
+	if curAfter, _ := q.Current(); curAfter.ID != curBefore.ID {
+		t.Fatalf("current changed across sort: %q -> %q", curBefore.ID, curAfter.ID)
+	}
+	if len(q.history) != 1 || q.tracks[q.history[0]].ID != "d" {
+		t.Fatalf("history lost across SortByTitle: %v", q.history)
+	}
+	if q.SortByTitle() {
+		t.Fatal("second SortByTitle should be no-op (return false)")
+	}
+
+	// CoW TracksCopy shares backing slice until mutated.
+	c1 := q.TracksCopy()
+	c2 := q.TracksCopy()
+	if &c1[0] != &c2[0] {
+		t.Fatal("TracksCopy allocated a fresh slice on unchanged queue")
+	}
+	q.Enqueue([]model.Track{{ID: "e", Title: "Echo"}})
+	c3 := q.TracksCopy()
+	if &c1[0] == &c3[0] {
+		t.Fatal("TracksCopy shared slice across Enqueue mutation")
+	}
+
+	// CanGoNext does not mutate shuffle bag and handles RepeatOne/exhausted shuffle.
+	q2 := newQueue(rng.IntN)
+	q2.Set(makeTracks(2), 0)
+	q2.SetShuffle(true)
+	q2.Next() // bag now empty
+	if q2.CanGoNext(false) {
+		t.Fatal("CanGoNext(false) = true with exhausted bag and RepeatOff")
+	}
+	if !q2.CanGoNext(true) {
+		t.Fatal("CanGoNext(true) = false with autoplay=true")
+	}
+	if len(q2.bag) != 0 {
+		t.Fatal("CanGoNext mutated shuffle bag")
+	}
+	q2.SetRepeat(RepeatOne)
+	if q2.CanGoNext(false) {
+		t.Fatal("CanGoNext(false) = true with exhausted bag and RepeatOne")
+	}
+	q2.SetRepeat(RepeatAll)
+	if !q2.CanGoNext(false) || len(q2.bag) != 0 {
+		t.Fatalf("CanGoNext(RepeatAll) = (%v, bagLen=%d), want (true, 0)", q2.CanGoNext(false), len(q2.bag))
 	}
 }

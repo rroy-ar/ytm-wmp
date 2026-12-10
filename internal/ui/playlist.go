@@ -396,12 +396,8 @@ func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld
 							break
 						}
 					}
-					if len(g.plDragIndices) == 1 {
-						g.ctrl.Send(playback.MoveTrack{From: g.plDragIndices[0], To: insertAt})
-					} else {
-						moved := append([]int(nil), g.plDragIndices...)
-						g.ctrl.Send(playback.MoveTracks{Indices: moved, Target: g.plDragTarget})
-					}
+					moved := append([]int(nil), g.plDragIndices...)
+					g.ctrl.Send(playback.MoveTracks{Indices: moved, Target: g.plDragTarget})
 					clear(g.plSelected)
 					for i := range g.plDragIndices {
 						g.plSelected[insertAt+i] = true

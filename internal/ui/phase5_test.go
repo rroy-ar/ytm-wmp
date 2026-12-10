@@ -437,20 +437,31 @@ func TestSettingsScaleBufferCacheAndTools(t *testing.T) {
 	}
 
 	// Parallel tool checks keep toolChecking() true until all complete.
+	origChecker := g.toolChecker
+	ytGate := make(chan struct{})
+	ffGate := make(chan struct{})
+	g.toolChecker = func(ctx context.Context, name, overridePath string) ToolStatus {
+		if name == "yt-dlp" {
+			<-ytGate
+		} else {
+			<-ffGate
+		}
+		return ToolStatus{Name: name, OK: true}
+	}
+	defer func() { g.toolChecker = origChecker }()
+
 	g.recheckAllTools()
 	if g.toolCheckPending != 2 || !g.toolChecking() {
 		t.Fatalf("toolCheckPending = %d, want 2", g.toolCheckPending)
 	}
-	g.toolCheckCh <- ToolStatus{Name: "yt-dlp", OK: true}
-	g.drainSettingsResults()
-	if g.toolCheckPending != 1 || !g.toolChecking() {
-		t.Fatalf("toolChecking cleared prematurely after 1 of 2 checks: pending=%d", g.toolCheckPending)
-	}
-	g.toolCheckCh <- ToolStatus{Name: "ffmpeg", OK: true}
-	g.drainSettingsResults()
-	if g.toolCheckPending != 0 || g.toolChecking() {
-		t.Fatalf("toolChecking did not clear after 2 of 2 checks: pending=%d", g.toolCheckPending)
-	}
+	close(ytGate)
+	waitGameCondition(t, g, func() bool {
+		return g.toolCheckPending == 1 && g.toolChecking()
+	})
+	close(ffGate)
+	waitGameCondition(t, g, func() bool {
+		return g.toolCheckPending == 0 && !g.toolChecking()
+	})
 }
 
 func TestConfigPersistenceColdStartRoundTrip(t *testing.T) {

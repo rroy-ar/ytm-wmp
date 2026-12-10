@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -9,12 +10,31 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 	"golang.org/x/image/font/gofont/goregular"
 
+	"github.com/rroy-ar/ytm-wmp/internal/model"
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
+)
+
+var (
+	colPanelBg       = color.RGBA{R: 0x0c, G: 0x13, B: 0x1b, A: 0xff}
+	colHeaderBg      = color.RGBA{R: 0x15, G: 0x22, B: 0x30, A: 0xff}
+	colSurfaceBg     = color.RGBA{R: 0x10, G: 0x1a, B: 0x24, A: 0xff}
+	colRowAltBg      = color.RGBA{R: 0x0e, G: 0x17, B: 0x20, A: 0xff}
+	colRowSelected   = color.RGBA{R: 0x1b, G: 0x3c, B: 0x59, A: 0xff}
+	colRowPlaying    = color.RGBA{R: 0x16, G: 0x33, B: 0x29, A: 0xff}
+	colButtonBg      = color.RGBA{R: 0x1a, G: 0x2a, B: 0x3a, A: 0xff}
+	colButtonActive  = color.RGBA{R: 0x23, G: 0x45, B: 0x60, A: 0xff}
+	colButtonMuted   = color.RGBA{R: 0x12, G: 0x1b, B: 0x24, A: 0xff}
+	colBorder        = color.RGBA{R: 0x2d, G: 0x45, B: 0x5c, A: 0xff}
+	colFocusBorder   = color.RGBA{R: 0x38, G: 0xc0, B: 0x70, A: 0xff}
+	colPreeditAccent = color.RGBA{R: 0xe6, G: 0xb8, B: 0x4c, A: 0xff}
+	colModalBg       = color.RGBA{R: 0x06, G: 0x0a, B: 0x10, A: 0xe8}
 )
 
 const (
@@ -344,4 +364,79 @@ func drawTimeDisplay(dst *ebiten.Image, view *skinview.View, pos, dur time.Durat
 		op.GeoM.Translate(float64(d.x), 26)
 		dst.DrawImage(view.Sprite(name), &op)
 	}
+}
+
+func (g *Game) drawButtonRect(screen *ebiten.Image, rect image.Rectangle, widgetID, label string) {
+	g.drawToggleButtonRect(screen, rect, widgetID, label, false)
+}
+
+func (g *Game) drawToggleButtonRect(screen *ebiten.Image, rect image.Rectangle, widgetID, label string, active bool) {
+	bg := colButtonBg
+	border := colBorder
+	if active {
+		bg = colButtonActive
+		border = colFocusBorder
+	}
+	if g.pointer.Active() == widgetID && g.pointer.Pressed() {
+		bg = colButtonActive
+	}
+	vector.DrawFilledRect(screen, float32(rect.Min.X), float32(rect.Min.Y), float32(rect.Dx()), float32(rect.Dy()), bg, false)
+	vector.StrokeRect(screen, float32(rect.Min.X)+0.5, float32(rect.Min.Y)+0.5, float32(rect.Dx()-1), float32(rect.Dy()-1), 1, border, false)
+	ebitenutil.DebugPrintAt(screen, label, rect.Min.X+4, rect.Min.Y)
+}
+
+func drawScaledImage(dst, src *ebiten.Image, rect image.Rectangle) {
+	if src == nil {
+		vector.DrawFilledRect(dst, float32(rect.Min.X), float32(rect.Min.Y), float32(rect.Dx()), float32(rect.Dy()), colHeaderBg, false)
+		return
+	}
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	var op ebiten.DrawImageOptions
+	op.Filter = ebiten.FilterLinear
+	op.GeoM.Scale(float64(rect.Dx())/float64(sw), float64(rect.Dy())/float64(sh))
+	op.GeoM.Translate(float64(rect.Min.X), float64(rect.Min.Y))
+	dst.DrawImage(src, &op)
+}
+
+func trackDisplayTitle(tr model.Track) string {
+	if tr.Title != "" {
+		return tr.Title
+	}
+	return tr.ID
+}
+
+func formatClock(d time.Duration) string {
+	if d <= 0 {
+		return "--:--"
+	}
+	total := int(d.Round(time.Second).Seconds())
+	return fmt.Sprintf("%d:%02d", total/60, total%60)
+}
+
+func truncateRunes(s string, max int) string {
+	if max <= 0 || s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 3 {
+		return string(r[:max])
+	}
+	return string(r[:max-3]) + "..."
+}
+
+func tailRunes(s string, max int) string {
+	if max <= 0 || s == "" {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[len(r)-max:])
 }

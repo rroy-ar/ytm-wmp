@@ -1,6 +1,11 @@
 package ui
 
-import "image"
+import (
+	"image"
+
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+)
 
 // Widget is a named hit rectangle in logical (1x) skin coordinates.
 //
@@ -64,4 +69,27 @@ func topmostAt(x, y int, widgets []Widget) string {
 		}
 	}
 	return ""
+}
+
+func isCtrlOrMetaPressed() bool {
+	return ebiten.IsKeyPressed(ebiten.KeyControl) || ebiten.IsKeyPressed(ebiten.KeyMeta)
+}
+
+func isShiftPressed() bool {
+	return ebiten.IsKeyPressed(ebiten.KeyShift)
+}
+
+func isPasteJustPressed() bool {
+	return (isCtrlOrMetaPressed() && inpututil.IsKeyJustPressed(ebiten.KeyV)) ||
+		(isShiftPressed() && inpututil.IsKeyJustPressed(ebiten.KeyInsert))
+}
+
+func isClearLineJustPressed() bool {
+	return isCtrlOrMetaPressed() &&
+		(inpututil.IsKeyJustPressed(ebiten.KeyU) || inpututil.IsKeyJustPressed(ebiten.KeyBackspace))
+}
+
+func keyRepeatActive(k ebiten.Key) bool {
+	dur := inpututil.KeyPressDuration(k)
+	return dur == 1 || (dur > 20 && dur%3 == 0)
 }

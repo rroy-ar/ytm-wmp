@@ -5,7 +5,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/exp/textinput"
+	"github.com/hajimehoshi/ebiten/v2/inpututil"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
 // textField is a single-line UTF-8 rune buffer with caret navigation,
@@ -14,9 +18,7 @@ type textField struct {
 	text  string
 	caret int
 
-	preedit      string
-	preeditStart int
-	preeditEnd   int
+	preedit string
 
 	composer      *textinput.Composer
 	sessionActive bool
@@ -24,6 +26,8 @@ type textField struct {
 	changed       bool
 	committedTick bool
 	endedByUser   bool
+	imeHandled    bool
+	imeCommitted  bool
 }
 
 func (f *textField) Text() string {
@@ -43,8 +47,6 @@ func (f *textField) SetText(s string) {
 	f.text = clean
 	f.caret = utf8.RuneCountInString(clean)
 	f.preedit = ""
-	f.preeditStart = 0
-	f.preeditEnd = 0
 }
 
 func (f *textField) Clear() {
@@ -219,6 +221,133 @@ func (f *textField) UpdateIME(focused bool, caretBounds image.Rectangle) (handle
 	return h, f.committedTick, f.changed, f.endedByUser
 }
 
+func (f *textField) UpdateIMEFor(enabled, focused bool, caretBounds image.Rectangle) (changed, ended bool) {
+	if !enabled {
+		f.imeHandled = false
+		f.imeCommitted = false
+		return false, false
+	}
+	var handled, committed bool
+	handled, committed, changed, ended = f.UpdateIME(focused, caretBounds)
+	f.imeHandled = handled
+	f.imeCommitted = committed
+	return changed, ended
+}
+
+type textKeyCallbacks struct {
+	AllowUpDown bool
+	OnSubmit    func()
+	OnCancel    func()
+	OnPaste     func()
+	OnClear     func()
+	OnChange    func()
+	OnStep      func(delta int)
+}
+
+func (f *textField) HandleKeys(cb textKeyCallbacks) {
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		if cb.OnCancel != nil {
+			cb.OnCancel()
+		}
+		return
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeyKPEnter) {
+		if cb.OnSubmit != nil {
+			cb.OnSubmit()
+		}
+		return
+	}
+	if isPasteJustPressed() {
+		if cb.OnPaste != nil {
+			cb.OnPaste()
+		}
+		return
+	}
+	if isClearLineJustPressed() {
+		if cb.OnClear != nil {
+			cb.OnClear()
+		} else {
+			f.Clear()
+			if cb.OnChange != nil {
+				cb.OnChange()
+			}
+		}
+		return
+	}
+	if f.imeHandled {
+		return
+	}
+	if keyRepeatActive(ebiten.KeyLeft) {
+		f.MoveLeft()
+	}
+	if keyRepeatActive(ebiten.KeyRight) {
+		f.MoveRight()
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyHome) {
+		f.Home()
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyEnd) {
+		f.End()
+	}
+	if cb.AllowUpDown && cb.OnStep != nil {
+		if inpututil.IsKeyJustPressed(ebiten.KeyUp) {
+			cb.OnStep(-1)
+		}
+		if inpututil.IsKeyJustPressed(ebiten.KeyDown) {
+			cb.OnStep(1)
+		}
+	}
+	changed := false
+	ctrlWithoutAlt := ebiten.IsKeyPressed(ebiten.KeyControl) && !ebiten.IsKeyPressed(ebiten.KeyAlt)
+	if !ctrlWithoutAlt && !ebiten.IsKeyPressed(ebiten.KeyMeta) && !f.imeCommitted {
+		if chars := ebiten.AppendInputChars(nil); len(chars) > 0 {
+			if f.Insert(string(chars)) {
+				changed = true
+			}
+		}
+	}
+	if keyRepeatActive(ebiten.KeyBackspace) && f.Backspace() {
+		changed = true
+	}
+	if keyRepeatActive(ebiten.KeyDelete) && f.Delete() {
+		changed = true
+	}
+	if changed && cb.OnChange != nil {
+		cb.OnChange()
+	}
+}
+
+func (f *textField) Draw(screen *ebiten.Image, rect image.Rectangle, focused bool, placeholder string, maxRunes int, blinkOn bool) {
+	border := colBorder
+	if focused {
+		border = colFocusBorder
+	}
+	vector.DrawFilledRect(screen, float32(rect.Min.X), float32(rect.Min.Y), float32(rect.Dx()), float32(rect.Dy()), colSurfaceBg, false)
+	vector.StrokeRect(screen, float32(rect.Min.X)+0.5, float32(rect.Min.Y)+0.5, float32(rect.Dx()-1), float32(rect.Dy()-1), 1, border, false)
+
+	if f.text == "" && f.preedit == "" && !focused {
+		if placeholder != "" {
+			ebitenutil.DebugPrintAt(screen, placeholder, rect.Min.X+3, rect.Min.Y)
+		}
+		return
+	}
+	vis, caretCol, preStart, preEnd := f.DisplayWindow(maxRunes)
+	textX := rect.Min.X + 3
+	ebitenutil.DebugPrintAt(screen, vis, textX, rect.Min.Y)
+	if preStart >= 0 && preEnd > preStart {
+		px := float32(textX + preStart*6)
+		pw := float32((preEnd - preStart) * 6)
+		vector.DrawFilledRect(screen, px, float32(rect.Max.Y-3), pw, 1, colPreeditAccent, false)
+	}
+	if focused && blinkOn {
+		cx := float32(textX + caretCol*6)
+		if cx > float32(rect.Max.X-3) {
+			cx = float32(rect.Max.X - 3)
+		}
+		vector.DrawFilledRect(screen, cx, float32(rect.Min.Y+2), 1, float32(rect.Dy()-4), colFocusBorder, false)
+	}
+}
+
 func (f *textField) ConfirmIME() {
 	if f.composer != nil && f.sessionActive {
 		f.composer.Confirm()
@@ -244,17 +373,12 @@ func (f *textField) ensureComposer() {
 		OnComposition: func(c *textinput.Composition) {
 			if c == nil {
 				f.preedit = ""
-				f.preeditStart = 0
-				f.preeditEnd = 0
 				return
 			}
 			f.preedit = sanitizeSingleLine(c.Text())
-			f.preeditStart, f.preeditEnd = c.SelectionRangeInBytes()
 		},
 		OnCommit: func(c *textinput.Commit) {
 			f.preedit = ""
-			f.preeditStart = 0
-			f.preeditEnd = 0
 			if c == nil {
 				return
 			}

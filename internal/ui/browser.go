@@ -5,18 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
-	"log/slog"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
-	"github.com/hajimehoshi/ebiten/v2/vector"
 
-	"github.com/rroy-ar/ytm-wmp/internal/artwork"
 	"github.com/rroy-ar/ytm-wmp/internal/catalog"
 	"github.com/rroy-ar/ytm-wmp/internal/model"
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
@@ -58,99 +51,10 @@ type detailFrame struct {
 	scroll     int
 }
 
-var (
-	colPanelBg       = color.RGBA{R: 0x0c, G: 0x13, B: 0x1b, A: 0xff}
-	colHeaderBg      = color.RGBA{R: 0x15, G: 0x22, B: 0x30, A: 0xff}
-	colSurfaceBg     = color.RGBA{R: 0x10, G: 0x1a, B: 0x24, A: 0xff}
-	colRowAltBg      = color.RGBA{R: 0x0e, G: 0x17, B: 0x20, A: 0xff}
-	colRowSelected   = color.RGBA{R: 0x1b, G: 0x3c, B: 0x59, A: 0xff}
-	colRowPlaying    = color.RGBA{R: 0x16, G: 0x33, B: 0x29, A: 0xff}
-	colButtonBg      = color.RGBA{R: 0x1a, G: 0x2a, B: 0x3a, A: 0xff}
-	colButtonActive  = color.RGBA{R: 0x23, G: 0x45, B: 0x60, A: 0xff}
-	colButtonMuted   = color.RGBA{R: 0x12, G: 0x1b, B: 0x24, A: 0xff}
-	colBorder        = color.RGBA{R: 0x2d, G: 0x45, B: 0x5c, A: 0xff}
-	colFocusBorder   = color.RGBA{R: 0x38, G: 0xc0, B: 0x70, A: 0xff}
-	colPreeditAccent = color.RGBA{R: 0xe6, G: 0xb8, B: 0x4c, A: 0xff}
-	colModalBg       = color.RGBA{R: 0x06, G: 0x0a, B: 0x10, A: 0xe8}
-)
-
-type artTextures struct {
-	list          *ebiten.Image
-	nowPlaying    *ebiten.Image
-	nowPlayingSrc image.Image
-}
-
-type artFetchResult struct {
-	videoID string
-	url     string
-	bundle  artwork.Bundle
-	err     error
-}
-
-type enrichFetchResult struct {
-	videoID string
-	track   model.Track
-	err     error
-}
-
 type collectionQueueResult struct {
 	col    catalog.Collection
 	tracks []model.Track
 	err    error
-}
-
-type browserRenderKey struct {
-	showSettings    bool
-	showArtModal    bool
-	activeTab       browserTab
-	searchQuery     string
-	searchFocused   bool
-	searchCaret     int
-	searchPreedit   string
-	caretBlinkOn    bool
-	searchStatus    string
-	selectedResult  int
-	scrollOffset    int
-	queueSelected   int
-	queueScroll     int
-	queueDragActive bool
-	queueDragFrom   int
-	queueDragTarget int
-	detailDepth     int
-	detailShowAlb   bool
-	detailSelected  int
-	detailScroll    int
-	detailTitle     string
-	listHash        uint64
-	state           playback.State
-	queueIdx        int
-	queueLen        int
-	trackID         string
-	trackTitle      string
-	trackArtist     string
-	posSec          int
-	durSec          int
-	autoplay        bool
-	artEpoch        uint64
-	pressedWidget   string
-	skinName        string
-	skinPath        string
-	scale           float64
-	bufferMs        int
-	cacheDir        string
-	cacheMaxMB      int
-	cacheFiles      int
-	cacheBytes      int64
-	ytStatusOK      bool
-	ytStatusVer     string
-	ytStatusPath    string
-	ffStatusOK      bool
-	ffStatusVer     string
-	ffStatusPath    string
-	toolChecking    bool
-	editTarget      settingsEditTarget
-	editText        string
-	editCaret       int
 }
 
 type browserPanel struct {
@@ -163,8 +67,6 @@ type browserPanel struct {
 	searchQuery     string
 	searchFocused   bool
 	searchStatus    string
-	imeHandled      bool
-	imeCommitted    bool
 	activeTab       browserTab
 	lastSearchedTab browserTab
 
@@ -186,6 +88,7 @@ type browserPanel struct {
 	enrichResults      chan enrichFetchResult
 	queueColResults    chan collectionQueueResult
 	artTex             map[string]artTextures
+	artPendingNP       map[string]image.Image
 	artOrder           []string
 	artPending         map[string]bool
 	artFailed          map[string]string
@@ -206,13 +109,6 @@ type browserPanel struct {
 	browserCacheKey    browserRenderKey
 }
 
-func (g *Game) ensureBrowserCache() {
-	if g.browserCacheImg == nil {
-		g.browserCacheImg = ebiten.NewImage(WindowWidth, BrowserHeight)
-		g.browserCacheValid = false
-	}
-}
-
 func (g *Game) initBrowser() {
 	g.searchStatus = "Type query or paste URL"
 	if g.clipboard == nil {
@@ -224,6 +120,7 @@ func (g *Game) initBrowser() {
 	g.queueColResults = make(chan collectionQueueResult, 8)
 	g.sem = make(chan struct{}, maxBrowserWorkers)
 	g.artTex = make(map[string]artTextures)
+	g.artPendingNP = make(map[string]image.Image)
 	g.artPending = make(map[string]bool)
 	g.artFailed = make(map[string]string)
 	g.knownThumbURL = make(map[string]string)
@@ -265,19 +162,26 @@ func (g *Game) syncSearchFieldFromQuery() {
 	}
 }
 
-func (g *Game) updateSearchIME() {
-	g.syncSearchFieldFromQuery()
+func (g *Game) updateTextIME() {
 	if !g.imeEnabled {
-		g.imeHandled = false
-		g.imeCommitted = false
+		g.searchField.UpdateIMEFor(false, false, image.Rectangle{})
+		g.editField.UpdateIMEFor(false, false, image.Rectangle{})
 		return
 	}
-	active := g.searchFocused && g.browserMode && !g.hidePL && !g.showSettings && len(g.detailStack) == 0 && g.activeTab != browserTabQueue
 	dy := g.browserDeltaY()
-	bounds := offsetRect(SearchInputBounds, dy)
-	handled, committed, changed, ended := g.searchField.UpdateIME(active, bounds)
-	g.imeHandled = handled
-	g.imeCommitted = committed
+	editingSettings := g.browserMode && !g.hidePL && g.showSettings && g.editTarget != editTargetNone
+	if editingSettings {
+		g.searchField.UpdateIMEFor(true, false, image.Rectangle{})
+		_, ended := g.editField.UpdateIMEFor(true, true, offsetRect(SettingsInlineInputBounds, dy))
+		if ended {
+			g.editTarget = editTargetNone
+		}
+		return
+	}
+	g.editField.UpdateIMEFor(true, false, image.Rectangle{})
+	g.syncSearchFieldFromQuery()
+	active := g.searchFocused && g.browserMode && !g.hidePL && !g.showSettings && len(g.detailStack) == 0 && g.activeTab != browserTabQueue
+	changed, ended := g.searchField.UpdateIMEFor(true, active, offsetRect(SearchInputBounds, dy))
 	if changed {
 		g.searchQuery = g.searchField.Text()
 		g.onSearchTextChanged()
@@ -288,9 +192,7 @@ func (g *Game) updateSearchIME() {
 }
 
 func (g *Game) updateBrowser() {
-	if g.artPlaceholder == nil {
-		g.artPlaceholder = ebiten.NewImageFromImage(artwork.Placeholder(artwork.ListSize))
-	}
+	g.ensureArtPlaceholder()
 
 	g.drainSearchResults()
 	g.drainQueueCollectionResults()
@@ -400,295 +302,6 @@ func (g *Game) drainSearchResults() {
 	}
 }
 
-func (g *Game) drainEnrichments() {
-	for {
-		select {
-		case res := <-g.enrichResults:
-			delete(g.enrichPending, res.videoID)
-			g.enrichDirty = true
-			if res.err != nil {
-				g.enrichFailed[res.videoID] = g.currentTime()
-				continue
-			}
-			delete(g.enrichFailed, res.videoID)
-			g.enriched[res.videoID] = true
-			g.requestArtwork(res.track)
-		default:
-			return
-		}
-	}
-}
-
-func (g *Game) drainArtwork() {
-	for {
-		select {
-		case res := <-g.artResults:
-			delete(g.artPending, res.videoID)
-			if res.err != nil {
-				g.artFailed[res.videoID] = res.url
-				slog.Debug("artwork fetch failed", "video_id", res.videoID, "err", res.err)
-				if known := g.knownThumbURL[res.videoID]; known != "" && known != res.url {
-					g.requestArtwork(model.Track{ID: res.videoID, ThumbnailURL: known})
-				}
-				continue
-			}
-			delete(g.artFailed, res.videoID)
-			g.storeArtTextures(res.videoID, res.bundle)
-		default:
-			return
-		}
-	}
-}
-
-func (g *Game) storeArtTextures(videoID string, b artwork.Bundle) {
-	if b.List == nil && b.NowPlaying == nil {
-		return
-	}
-	var tex artTextures
-	if b.List != nil {
-		tex.list = ebiten.NewImageFromImage(b.List)
-	}
-	tex.nowPlayingSrc = b.NowPlaying
-	if g.showArtModal && videoID == model.NormalizeTrackID(g.snap.Track.ID) && tex.nowPlayingSrc != nil {
-		tex.nowPlaying = ebiten.NewImageFromImage(tex.nowPlayingSrc)
-		tex.nowPlayingSrc = nil
-	}
-
-	if old, exists := g.artTex[videoID]; exists {
-		deallocateArtTextures(old)
-	} else {
-		g.artOrder = append(g.artOrder, videoID)
-		for len(g.artOrder) > maxArtTextureCache {
-			oldest := g.artOrder[0]
-			g.artOrder = g.artOrder[1:]
-			if evicted, ok := g.artTex[oldest]; ok {
-				deallocateArtTextures(evicted)
-				delete(g.artTex, oldest)
-			}
-		}
-	}
-	g.artTex[videoID] = tex
-	g.artEpoch++
-}
-
-func (g *Game) ensureNowPlayingTexture(tr model.Track) {
-	vid := model.NormalizeTrackID(tr.ID)
-	if vid == "" {
-		return
-	}
-	tex, ok := g.artTex[vid]
-	if ok {
-		if tex.nowPlaying != nil {
-			return
-		}
-		if tex.nowPlayingSrc != nil {
-			tex.nowPlaying = ebiten.NewImageFromImage(tex.nowPlayingSrc)
-			tex.nowPlayingSrc = nil
-			g.artTex[vid] = tex
-			g.artEpoch++
-			return
-		}
-	}
-	if g.art == nil {
-		return
-	}
-	if b, memOK := g.art.LookupMemory(vid); memOK {
-		if !ok {
-			g.storeArtTextures(vid, b)
-			tex, ok = g.artTex[vid]
-		}
-		if ok && tex.nowPlaying == nil && b.NowPlaying != nil {
-			tex.nowPlaying = ebiten.NewImageFromImage(b.NowPlaying)
-			tex.nowPlayingSrc = nil
-			g.artTex[vid] = tex
-			g.artEpoch++
-		}
-	}
-}
-
-func deallocateArtTextures(tex artTextures) {
-	if tex.list != nil {
-		tex.list.Deallocate()
-	}
-	if tex.nowPlaying != nil {
-		tex.nowPlaying.Deallocate()
-	}
-}
-
-func (g *Game) enrichQueue() {
-	g.lastEnrichScan = g.currentTime()
-	g.enrichDirty = false
-	if g.cat == nil || g.ctrl == nil || len(g.snap.Queue) == 0 {
-		return
-	}
-	maxInFlight := cap(g.sem)
-	if maxInFlight <= 0 {
-		maxInFlight = maxBrowserWorkers
-	}
-	for _, tr := range g.snap.Queue {
-		if len(g.enrichPending) >= maxInFlight {
-			return
-		}
-		g.maybeEnrichTrack(tr)
-	}
-}
-
-func (g *Game) maybeEnrichTrack(tr model.Track) {
-	if g.cat == nil || g.ctrl == nil {
-		return
-	}
-	vid := model.NormalizeTrackID(tr.ID)
-	if vid == "" {
-		return
-	}
-	if tr.Title != "" && tr.Duration > 0 && tr.ThumbnailURL != "" {
-		return
-	}
-	if g.enriched[vid] || g.enrichPending[vid] {
-		return
-	}
-	if failedAt, failed := g.enrichFailed[vid]; failed && g.currentTime().Sub(failedAt) < enrichRetryCooldown {
-		return
-	}
-	g.enrichPending[vid] = true
-
-	g.wg.Add(1)
-	go func(id string) {
-		defer g.wg.Done()
-		if g.sem != nil {
-			select {
-			case g.sem <- struct{}{}:
-				defer func() { <-g.sem }()
-			case <-g.ctx.Done():
-				return
-			}
-		}
-		meta, err := g.cat.Track(g.ctx, id)
-		if err != nil {
-			slog.Debug("track metadata lookup failed", "track_id", id, "err", err)
-		} else {
-			if meta.ID == "" {
-				meta.ID = id
-			}
-			g.ctrl.Send(playback.UpdateTrack{Track: meta})
-		}
-		select {
-		case g.enrichResults <- enrichFetchResult{videoID: id, track: meta, err: err}:
-		case <-g.ctx.Done():
-		}
-	}(vid)
-}
-
-func (g *Game) requestVisibleArtwork() {
-	if g.art == nil {
-		return
-	}
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		if cur.showAlbums {
-			end := cur.scroll + VisibleResultRows + 2
-			if end > len(cur.detail.Albums) {
-				end = len(cur.detail.Albums)
-			}
-			for i := cur.scroll; i < end; i++ {
-				al := cur.detail.Albums[i]
-				g.requestArtwork(model.Track{ID: al.ID, ThumbnailURL: al.ThumbnailURL})
-			}
-			return
-		}
-		end := cur.scroll + VisibleResultRows + 2
-		if end > len(cur.detail.Tracks) {
-			end = len(cur.detail.Tracks)
-		}
-		for i := cur.scroll; i < end; i++ {
-			g.requestArtwork(cur.detail.Tracks[i])
-		}
-		return
-	}
-
-	if g.activeTab == browserTabQueue {
-		end := g.queueScroll + VisibleResultRows + 2
-		if end > len(g.snap.Queue) {
-			end = len(g.snap.Queue)
-		}
-		for i := g.queueScroll; i < end; i++ {
-			g.requestArtwork(g.snap.Queue[i])
-		}
-		return
-	}
-
-	if len(g.collections) > 0 {
-		end := g.scrollOffset + VisibleResultRows + 2
-		if end > len(g.collections) {
-			end = len(g.collections)
-		}
-		for i := g.scrollOffset; i < end; i++ {
-			c := g.collections[i]
-			g.requestArtwork(model.Track{ID: c.ID, ThumbnailURL: c.ThumbnailURL})
-		}
-		return
-	}
-
-	if len(g.results) == 0 {
-		return
-	}
-	end := g.scrollOffset + VisibleResultRows + 2
-	if end > len(g.results) {
-		end = len(g.results)
-	}
-	for i := g.scrollOffset; i < end; i++ {
-		g.requestArtwork(g.results[i])
-	}
-}
-
-func (g *Game) requestArtwork(tr model.Track) {
-	if g.art == nil {
-		return
-	}
-	vid := model.NormalizeTrackID(tr.ID)
-	if vid == "" {
-		return
-	}
-	thumbURL := strings.TrimSpace(tr.ThumbnailURL)
-	if thumbURL != "" {
-		g.knownThumbURL[vid] = thumbURL
-	} else {
-		thumbURL = g.knownThumbURL[vid]
-	}
-	if _, ok := g.artTex[vid]; ok {
-		return
-	}
-	if b, ok := g.art.LookupMemory(vid); ok {
-		g.storeArtTextures(vid, b)
-		return
-	}
-	if g.artPending[vid] {
-		return
-	}
-	if failedURL, failed := g.artFailed[vid]; failed && failedURL == thumbURL {
-		return
-	}
-
-	g.artPending[vid] = true
-	g.wg.Add(1)
-	go func(id, rawURL string) {
-		defer g.wg.Done()
-		if g.sem != nil {
-			select {
-			case g.sem <- struct{}{}:
-				defer func() { <-g.sem }()
-			case <-g.ctx.Done():
-				return
-			}
-		}
-		b, err := g.art.Get(g.ctx, id, rawURL)
-		select {
-		case g.artResults <- artFetchResult{videoID: id, url: rawURL, bundle: b, err: err}:
-		case <-g.ctx.Done():
-		}
-	}(vid, thumbURL)
-}
-
 func (g *Game) focusSearch() {
 	g.hidePL = false
 	g.shadePL = false
@@ -720,13 +333,6 @@ func (g *Game) typeSearchText(s string) {
 		g.searchQuery = g.searchField.Text()
 		g.onSearchTextChanged()
 	}
-}
-
-func (g *Game) typeSearchRunes(chars []rune) {
-	if len(chars) == 0 {
-		return
-	}
-	g.typeSearchText(string(chars))
 }
 
 func (g *Game) backspaceSearch() {
@@ -788,24 +394,6 @@ func isURLPaste(s string) bool {
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
-func isCtrlOrMetaPressed() bool {
-	return ebiten.IsKeyPressed(ebiten.KeyControl) || ebiten.IsKeyPressed(ebiten.KeyMeta)
-}
-
-func isShiftPressed() bool {
-	return ebiten.IsKeyPressed(ebiten.KeyShift)
-}
-
-func isPasteJustPressed() bool {
-	return (isCtrlOrMetaPressed() && inpututil.IsKeyJustPressed(ebiten.KeyV)) ||
-		(isShiftPressed() && inpututil.IsKeyJustPressed(ebiten.KeyInsert))
-}
-
-func isClearLineJustPressed() bool {
-	return isCtrlOrMetaPressed() &&
-		(inpututil.IsKeyJustPressed(ebiten.KeyU) || inpututil.IsKeyJustPressed(ebiten.KeyBackspace))
-}
-
 func (g *Game) submitSearch() {
 	g.blurSearch()
 	g.syncSearchFieldFromQuery()
@@ -841,55 +429,19 @@ func (g *Game) onSearchTextChanged() {
 }
 
 func (g *Game) handleSearchKeys() {
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		g.blurSearch()
-		return
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeyKPEnter) {
-		g.submitSearch()
-		return
-	}
-	if isPasteJustPressed() {
-		g.pasteSearch()
-		return
-	}
-	if isClearLineJustPressed() {
-		g.clearSearch()
-		return
-	}
 	g.syncSearchFieldFromQuery()
-	if !g.imeHandled {
-		if dur := inpututil.KeyPressDuration(ebiten.KeyLeft); dur == 1 || (dur > 20 && dur%3 == 0) {
-			g.searchField.MoveLeft()
-		}
-		if dur := inpututil.KeyPressDuration(ebiten.KeyRight); dur == 1 || (dur > 20 && dur%3 == 0) {
-			g.searchField.MoveRight()
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyHome) {
-			g.searchField.Home()
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyEnd) {
-			g.searchField.End()
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyUp) {
-			g.moveResultSelection(-1)
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyDown) {
-			g.moveResultSelection(1)
-		}
-		ctrlWithoutAlt := ebiten.IsKeyPressed(ebiten.KeyControl) && !ebiten.IsKeyPressed(ebiten.KeyAlt)
-		if !ctrlWithoutAlt && !ebiten.IsKeyPressed(ebiten.KeyMeta) && !g.imeCommitted {
-			if chars := ebiten.AppendInputChars(nil); len(chars) > 0 {
-				g.typeSearchRunes(chars)
-			}
-		}
-		if dur := inpututil.KeyPressDuration(ebiten.KeyBackspace); dur == 1 || (dur > 20 && dur%3 == 0) {
-			g.backspaceSearch()
-		}
-		if dur := inpututil.KeyPressDuration(ebiten.KeyDelete); dur == 1 || (dur > 20 && dur%3 == 0) {
-			g.deleteSearch()
-		}
-	}
+	g.searchField.HandleKeys(textKeyCallbacks{
+		AllowUpDown: true,
+		OnCancel:    g.blurSearch,
+		OnSubmit:    g.submitSearch,
+		OnPaste:     g.pasteSearch,
+		OnClear:     g.clearSearch,
+		OnChange: func() {
+			g.searchQuery = g.searchField.Text()
+			g.onSearchTextChanged()
+		},
+		OnStep: g.moveResultSelection,
+	})
 }
 
 func (g *Game) switchBrowserTab(tab browserTab) {
@@ -946,6 +498,14 @@ func (g *Game) popDetail() {
 	g.requestVisibleArtwork()
 }
 
+var browserWidgetTabs = map[string]browserTab{
+	WidgetBrowserTabSongs:    browserTabSongs,
+	WidgetBrowserTabPlaylist: browserTabPlaylists,
+	WidgetBrowserTabAlbums:   browserTabAlbums,
+	WidgetBrowserTabArtists:  browserTabArtists,
+	WidgetBrowserTabQueue:    browserTabQueue,
+}
+
 func (g *Game) onBrowserClick(id string) bool {
 	if g.showArtModal {
 		if id == WidgetNowPlayingArt {
@@ -971,25 +531,14 @@ func (g *Game) onBrowserClick(id string) bool {
 		return g.onSettingsClick(id)
 	}
 
+	if tab, ok := browserWidgetTabs[id]; ok {
+		g.switchBrowserTab(tab)
+		return true
+	}
+
 	switch id {
-	case WidgetBrowserTabSongs:
-		g.switchBrowserTab(browserTabSongs)
-		return true
-	case WidgetBrowserTabPlaylist:
-		g.switchBrowserTab(browserTabPlaylists)
-		return true
-	case WidgetBrowserTabAlbums:
-		g.switchBrowserTab(browserTabAlbums)
-		return true
-	case WidgetBrowserTabArtists:
-		g.switchBrowserTab(browserTabArtists)
-		return true
-	case WidgetBrowserTabQueue:
-		g.switchBrowserTab(browserTabQueue)
-		return true
 	case WidgetDetailBack:
 		g.popDetail()
-		return true
 	case WidgetDetailModeToggle:
 		if len(g.detailStack) > 0 {
 			cur := &g.detailStack[len(g.detailStack)-1]
@@ -998,73 +547,54 @@ func (g *Game) onBrowserClick(id string) bool {
 			cur.scroll = 0
 			g.requestVisibleArtwork()
 		}
-		return true
 	case WidgetQueueMoveUp:
 		if g.ctrl != nil && g.queueSelected > 0 && g.queueSelected < len(g.snap.Queue) {
 			g.ctrl.Send(playback.MoveTracks{Indices: []int{g.queueSelected}, Target: g.queueSelected - 1})
 			g.queueSelected--
 		}
-		return true
 	case WidgetQueueMoveDown:
 		if g.ctrl != nil && g.queueSelected >= 0 && g.queueSelected+1 < len(g.snap.Queue) {
 			g.ctrl.Send(playback.MoveTracks{Indices: []int{g.queueSelected}, Target: g.queueSelected + 2})
 			g.queueSelected++
 		}
-		return true
 	case WidgetQueueRemove:
-		if g.ctrl != nil && g.queueSelected >= 0 && g.queueSelected < len(g.snap.Queue) {
-			g.ctrl.Send(playback.RemoveIndices{Indices: []int{g.queueSelected}})
-			if g.queueSelected >= len(g.snap.Queue)-1 && g.queueSelected > 0 {
-				g.queueSelected--
-			}
-		}
-		return true
+		g.removeSelectedBrowserQueueTrack()
 	case WidgetQueueClear:
 		if g.ctrl != nil {
 			g.ctrl.Send(playback.SetQueue{Tracks: nil, Index: -1})
 			g.queueSelected = 0
 			g.queueScroll = 0
 		}
-		return true
 	case WidgetSearchInput:
 		g.focusSearch()
-		return true
 	case WidgetSearchSubmit:
 		g.submitSearch()
-		return true
 	case WidgetSearchClear:
 		g.clearSearch()
-		return true
 	case WidgetNowPlayingArt:
 		g.showArtModal = !g.showArtModal
 		if g.showArtModal {
 			g.ensureNowPlayingTexture(g.snap.Track)
 		}
-		return true
 	case WidgetBrowserPlay:
 		g.onBrowserPrimaryAction()
-		return true
 	case WidgetBrowserQueue:
 		g.onBrowserQueueAction()
-		return true
 	case WidgetBrowserImportAll:
 		g.onBrowserImportAllAction()
-		return true
 	case WidgetBrowserAutoplay:
 		if g.ctrl != nil {
 			g.ctrl.Send(playback.SetAutoplay{Enabled: !g.snap.Autoplay})
 			g.markConfigDirty()
 		}
-		return true
-	}
-
-	for rowIdx, rowWidget := range resultRowWidgets {
-		if id == rowWidget {
+	default:
+		if rowIdx, ok := browserRowIndexForWidget(id); ok {
 			g.onBrowserRowClick(rowIdx)
 			return true
 		}
+		return false
 	}
-	return false
+	return true
 }
 
 func browserRowIndexForWidget(id string) (int, bool) {
@@ -1129,62 +659,126 @@ func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) boo
 	})
 }
 
-func (g *Game) onBrowserRowClick(rowIdx int) {
+type browserListKind int
+
+const (
+	browserListEmpty browserListKind = iota
+	browserListTracks
+	browserListCollections
+	browserListDetailTracks
+	browserListDetailAlbums
+	browserListQueue
+)
+
+type browserListView struct {
+	kind       browserListKind
+	tracks     []model.Track
+	cols       []catalog.Collection
+	scroll     int
+	selected   int
+	playingIdx int
+	detail     *detailFrame
+}
+
+func (v browserListView) len() int {
+	if v.isCollections() {
+		return len(v.cols)
+	}
+	return len(v.tracks)
+}
+
+func (v browserListView) isCollections() bool {
+	return v.kind == browserListCollections || v.kind == browserListDetailAlbums
+}
+
+func (g *Game) activeBrowserList() browserListView {
 	if len(g.detailStack) > 0 {
 		cur := &g.detailStack[len(g.detailStack)-1]
-		idx := cur.scroll + rowIdx
 		if cur.showAlbums {
-			if idx >= 0 && idx < len(cur.detail.Albums) {
-				if cur.selected == idx {
-					g.openCollection(cur.detail.Albums[idx])
-				} else {
-					cur.selected = idx
-				}
-			}
-			return
-		}
-		if idx >= 0 && idx < len(cur.detail.Tracks) {
-			if cur.selected == idx {
-				g.playTrack(cur.detail.Tracks[idx])
-			} else {
-				cur.selected = idx
+			return browserListView{
+				kind:       browserListDetailAlbums,
+				cols:       cur.detail.Albums,
+				scroll:     cur.scroll,
+				selected:   cur.selected,
+				playingIdx: -1,
+				detail:     cur,
 			}
 		}
-		return
+		return browserListView{
+			kind:       browserListDetailTracks,
+			tracks:     cur.detail.Tracks,
+			scroll:     cur.scroll,
+			selected:   cur.selected,
+			playingIdx: -1,
+			detail:     cur,
+		}
 	}
-
 	if g.activeTab == browserTabQueue {
-		idx := g.queueScroll + rowIdx
-		if idx >= 0 && idx < len(g.snap.Queue) {
-			if g.queueSelected == idx && g.ctrl != nil {
-				g.clearError()
-				g.ctrl.Send(playback.PlayIndex{Index: idx})
-			} else {
-				g.queueSelected = idx
-			}
+		return browserListView{
+			kind:       browserListQueue,
+			tracks:     g.snap.Queue,
+			scroll:     g.queueScroll,
+			selected:   g.queueSelected,
+			playingIdx: g.snap.Index,
 		}
-		return
 	}
-
 	if len(g.collections) > 0 {
-		idx := g.scrollOffset + rowIdx
-		if idx >= 0 && idx < len(g.collections) {
-			if g.selectedResult == idx {
-				g.openCollection(g.collections[idx])
-			} else {
-				g.selectedResult = idx
-			}
+		return browserListView{
+			kind:       browserListCollections,
+			cols:       g.collections,
+			scroll:     g.scrollOffset,
+			selected:   g.selectedResult,
+			playingIdx: -1,
 		}
+	}
+	if len(g.results) > 0 {
+		return browserListView{
+			kind:       browserListTracks,
+			tracks:     g.results,
+			scroll:     g.scrollOffset,
+			selected:   g.selectedResult,
+			playingIdx: -1,
+		}
+	}
+	return browserListView{kind: browserListEmpty, playingIdx: -1}
+}
+
+func (g *Game) setBrowserSelection(v browserListView, scroll, selected int) {
+	switch v.kind {
+	case browserListDetailAlbums, browserListDetailTracks:
+		if v.detail != nil {
+			v.detail.scroll = scroll
+			v.detail.selected = selected
+		}
+	case browserListQueue:
+		g.queueScroll = scroll
+		g.queueSelected = selected
+	default:
+		g.scrollOffset = scroll
+		g.selectedResult = selected
+	}
+}
+
+func (g *Game) onBrowserRowClick(rowIdx int) {
+	v := g.activeBrowserList()
+	idx := v.scroll + rowIdx
+	if idx < 0 || idx >= v.len() {
 		return
 	}
-
-	idx := g.scrollOffset + rowIdx
-	if idx >= 0 && idx < len(g.results) {
-		if g.selectedResult == idx {
-			g.playResultIndex(idx)
-		} else {
-			g.selectedResult = idx
+	if v.selected != idx {
+		g.setBrowserSelection(v, v.scroll, idx)
+		return
+	}
+	switch {
+	case v.isCollections():
+		g.openCollection(v.cols[idx])
+	case v.kind == browserListQueue:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.PlayIndex{Index: idx})
 		}
+	default:
+		g.playTrack(v.tracks[idx])
 	}
 }
 
@@ -1200,74 +794,40 @@ func (g *Game) onBrowserRowRightClick(rowIdx int) {
 	if g.ctrl == nil {
 		return
 	}
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		idx := cur.scroll + rowIdx
-		if cur.showAlbums {
-			if idx >= 0 && idx < len(cur.detail.Albums) {
-				cur.selected = idx
-				g.queueCollection(cur.detail.Albums[idx])
-			}
-			return
-		}
-		if idx >= 0 && idx < len(cur.detail.Tracks) {
-			cur.selected = idx
-			g.enqueueTrack(cur.detail.Tracks[idx])
-		}
+	v := g.activeBrowserList()
+	if v.kind == browserListQueue || v.kind == browserListEmpty {
 		return
 	}
-
-	if g.activeTab == browserTabQueue {
+	idx := v.scroll + rowIdx
+	if idx < 0 || idx >= v.len() {
 		return
 	}
-
-	if len(g.collections) > 0 {
-		idx := g.scrollOffset + rowIdx
-		if idx >= 0 && idx < len(g.collections) {
-			g.selectedResult = idx
-			g.queueCollection(g.collections[idx])
-		}
+	g.setBrowserSelection(v, v.scroll, idx)
+	if v.isCollections() {
+		g.queueCollection(v.cols[idx])
 		return
 	}
-
-	idx := g.scrollOffset + rowIdx
-	if idx >= 0 && idx < len(g.results) {
-		g.selectedResult = idx
-		g.enqueueTrack(g.results[idx])
-	}
+	g.enqueueTrack(v.tracks[idx])
 }
 
 func (g *Game) onBrowserPrimaryAction() {
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		if cur.showAlbums {
-			if cur.selected >= 0 && cur.selected < len(cur.detail.Albums) {
-				g.openCollection(cur.detail.Albums[cur.selected])
-			}
-			return
-		}
-		if cur.selected >= 0 && cur.selected < len(cur.detail.Tracks) {
-			g.playTrack(cur.detail.Tracks[cur.selected])
-		} else if len(cur.detail.Tracks) > 0 {
+	v := g.activeBrowserList()
+	if v.selected < 0 || v.selected >= v.len() {
+		if v.kind == browserListDetailTracks && len(v.tracks) > 0 {
 			g.onBrowserImportAllAction()
 		}
 		return
 	}
-	if g.activeTab == browserTabQueue {
-		if g.ctrl != nil && g.queueSelected >= 0 && g.queueSelected < len(g.snap.Queue) {
+	switch {
+	case v.isCollections():
+		g.openCollection(v.cols[v.selected])
+	case v.kind == browserListQueue:
+		if g.ctrl != nil {
 			g.clearError()
-			g.ctrl.Send(playback.PlayIndex{Index: g.queueSelected})
+			g.ctrl.Send(playback.PlayIndex{Index: v.selected})
 		}
-		return
-	}
-	if len(g.collections) > 0 {
-		if g.selectedResult >= 0 && g.selectedResult < len(g.collections) {
-			g.openCollection(g.collections[g.selectedResult])
-		}
-		return
-	}
-	if g.selectedResult >= 0 && g.selectedResult < len(g.results) {
-		g.playResultIndex(g.selectedResult)
+	default:
+		g.playTrack(v.tracks[v.selected])
 	}
 }
 
@@ -1320,41 +880,33 @@ func (g *Game) queueCollection(col catalog.Collection) {
 	}()
 }
 
+func (g *Game) removeSelectedBrowserQueueTrack() {
+	if g.ctrl == nil || g.queueSelected < 0 || g.queueSelected >= len(g.snap.Queue) {
+		return
+	}
+	g.ctrl.Send(playback.RemoveIndices{Indices: []int{g.queueSelected}})
+	if g.queueSelected >= len(g.snap.Queue)-1 && g.queueSelected > 0 {
+		g.queueSelected--
+	}
+}
+
 func (g *Game) onBrowserQueueAction() {
 	if g.ctrl == nil {
 		return
 	}
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		if cur.showAlbums {
-			if cur.selected >= 0 && cur.selected < len(cur.detail.Albums) {
-				g.queueCollection(cur.detail.Albums[cur.selected])
-			}
-			return
-		}
-		if cur.selected >= 0 && cur.selected < len(cur.detail.Tracks) {
-			g.enqueueTrack(cur.detail.Tracks[cur.selected])
-		}
+	v := g.activeBrowserList()
+	if v.kind == browserListQueue {
+		g.removeSelectedBrowserQueueTrack()
 		return
 	}
-	if g.activeTab == browserTabQueue {
-		if g.queueSelected >= 0 && g.queueSelected < len(g.snap.Queue) {
-			g.ctrl.Send(playback.RemoveIndices{Indices: []int{g.queueSelected}})
-			if g.queueSelected >= len(g.snap.Queue)-1 && g.queueSelected > 0 {
-				g.queueSelected--
-			}
-		}
+	if v.selected < 0 || v.selected >= v.len() {
 		return
 	}
-	if len(g.collections) > 0 {
-		if g.selectedResult >= 0 && g.selectedResult < len(g.collections) {
-			g.queueCollection(g.collections[g.selectedResult])
-		}
+	if v.isCollections() {
+		g.queueCollection(v.cols[v.selected])
 		return
 	}
-	if g.selectedResult >= 0 && g.selectedResult < len(g.results) {
-		g.enqueueTrack(g.results[g.selectedResult])
-	}
+	g.enqueueTrack(v.tracks[v.selected])
 }
 
 func (g *Game) onBrowserImportAllAction() {
@@ -1387,43 +939,14 @@ func (g *Game) playTrack(tr model.Track) {
 	})
 }
 
-func (g *Game) playResultIndex(idx int) {
-	if idx < 0 || idx >= len(g.results) {
-		return
-	}
-	g.playTrack(g.results[idx])
-}
-
 func (g *Game) moveResultSelection(delta int) {
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		count := len(cur.detail.Tracks)
-		if cur.showAlbums {
-			count = len(cur.detail.Albums)
-		}
-		if count == 0 {
-			return
-		}
-		cur.selected, cur.scroll = stepSelection(cur.selected, cur.scroll, count, delta)
-		g.requestVisibleArtwork()
-		return
-	}
-	if g.activeTab == browserTabQueue {
-		if len(g.snap.Queue) == 0 {
-			return
-		}
-		g.queueSelected, g.queueScroll = stepSelection(g.queueSelected, g.queueScroll, len(g.snap.Queue), delta)
-		g.requestVisibleArtwork()
-		return
-	}
-	count := len(g.results)
-	if len(g.collections) > 0 {
-		count = len(g.collections)
-	}
+	v := g.activeBrowserList()
+	count := v.len()
 	if count == 0 {
 		return
 	}
-	g.selectedResult, g.scrollOffset = stepSelection(g.selectedResult, g.scrollOffset, count, delta)
+	next, sc := stepSelection(v.selected, v.scroll, count, delta)
+	g.setBrowserSelection(v, sc, next)
 	g.requestVisibleArtwork()
 }
 
@@ -1443,26 +966,9 @@ func stepSelection(selected, scroll, count, delta int) (int, int) {
 }
 
 func (g *Game) scrollResults(delta int) {
-	if len(g.detailStack) > 0 {
-		cur := &g.detailStack[len(g.detailStack)-1]
-		count := len(cur.detail.Tracks)
-		if cur.showAlbums {
-			count = len(cur.detail.Albums)
-		}
-		cur.scroll = clampScroll(cur.scroll+delta, count)
-		g.requestVisibleArtwork()
-		return
-	}
-	if g.activeTab == browserTabQueue {
-		g.queueScroll = clampScroll(g.queueScroll+delta, len(g.snap.Queue))
-		g.requestVisibleArtwork()
-		return
-	}
-	count := len(g.results)
-	if len(g.collections) > 0 {
-		count = len(g.collections)
-	}
-	g.scrollOffset = clampScroll(g.scrollOffset+delta, count)
+	v := g.activeBrowserList()
+	sc := clampScroll(v.scroll+delta, v.len())
+	g.setBrowserSelection(v, sc, v.selected)
 	g.requestVisibleArtwork()
 }
 
@@ -1483,551 +989,3 @@ func clampScroll(offset, count int) int {
 	}
 	return offset
 }
-
-func hashTracksWindow(h uint64, tracks []model.Track, scroll int) uint64 {
-	h = hashInt(h, len(tracks))
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(tracks) {
-			break
-		}
-		tr := tracks[idx]
-		h = hashStr(h, tr.ID)
-		h = hashStr(h, tr.Title)
-		h = hashStr(h, tr.Artist)
-		h = hashUint64(h, uint64(tr.Duration))
-	}
-	return h
-}
-
-func hashCollectionsWindow(h uint64, items []catalog.Collection, scroll int) uint64 {
-	h = hashInt(h, len(items))
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(items) {
-			break
-		}
-		c := items[idx]
-		h = hashStr(h, c.ID)
-		h = hashStr(h, string(c.Kind))
-		h = hashStr(h, c.Title)
-		h = hashStr(h, c.Subtitle)
-	}
-	return h
-}
-
-func (g *Game) computeBrowserRenderKey() browserRenderKey {
-	pressedWidget := ""
-	if g.pointer.Pressed() {
-		pressedWidget = g.pointer.Active()
-	}
-	if g.showSettings {
-		caretBlink := g.editTarget != editTargetNone && (g.tick/20)%2 == 0
-		return browserRenderKey{
-			showSettings:  true,
-			caretBlinkOn:  caretBlink,
-			pressedWidget: pressedWidget,
-			skinName:      g.skinName,
-			skinPath:      g.skinPath,
-			scale:         g.scale,
-			bufferMs:      g.bufferMs,
-			cacheDir:      g.cacheDir,
-			cacheMaxMB:    g.cacheMaxMB,
-			cacheFiles:    g.cacheFiles,
-			cacheBytes:    g.cacheBytes,
-			ytStatusOK:    g.ytdlpStatus.OK,
-			ytStatusVer:   g.ytdlpStatus.Version,
-			ytStatusPath:  toolStatusPath(g.ytdlpStatus),
-			ffStatusOK:    g.ffmpegStatus.OK,
-			ffStatusVer:   g.ffmpegStatus.Version,
-			ffStatusPath:  toolStatusPath(g.ffmpegStatus),
-			toolChecking:  g.toolChecking(),
-			editTarget:    g.editTarget,
-			editText:      g.editField.Text(),
-			editCaret:     g.editField.Caret(),
-		}
-	}
-
-	g.syncSearchFieldFromQuery()
-	snap := g.snap
-	lh := fnvOffset64
-	var detailShowAlb bool
-	var detailSelected, detailScroll int
-	var detailTitle string
-	if len(g.detailStack) > 0 {
-		cur := g.detailStack[len(g.detailStack)-1]
-		detailShowAlb = cur.showAlbums
-		detailSelected = cur.selected
-		detailScroll = cur.scroll
-		detailTitle = cur.detail.Collection.Title
-		if cur.showAlbums {
-			lh = hashCollectionsWindow(lh, cur.detail.Albums, cur.scroll)
-		} else {
-			lh = hashTracksWindow(lh, cur.detail.Tracks, cur.scroll)
-		}
-	} else if g.activeTab == browserTabQueue {
-		lh = hashTracksWindow(lh, snap.Queue, g.queueScroll)
-	} else if len(g.collections) > 0 {
-		lh = hashCollectionsWindow(lh, g.collections, g.scrollOffset)
-	} else {
-		lh = hashTracksWindow(lh, g.results, g.scrollOffset)
-	}
-
-	caretBlink := g.searchFocused && !g.showArtModal && (g.tick/20)%2 == 0
-	queueDragFrom := -1
-	queueDragTarget := -1
-	if g.queueDrag.active {
-		queueDragFrom = g.queueDrag.pressRow
-		queueDragTarget = g.queueDrag.target
-	}
-	return browserRenderKey{
-		showArtModal:    g.showArtModal,
-		activeTab:       g.activeTab,
-		searchQuery:     g.searchQuery,
-		searchFocused:   g.searchFocused,
-		searchCaret:     g.searchField.Caret(),
-		searchPreedit:   g.searchField.Preedit(),
-		caretBlinkOn:    caretBlink,
-		searchStatus:    g.searchStatus,
-		selectedResult:  g.selectedResult,
-		scrollOffset:    g.scrollOffset,
-		queueSelected:   g.queueSelected,
-		queueScroll:     g.queueScroll,
-		queueDragActive: g.queueDrag.active,
-		queueDragFrom:   queueDragFrom,
-		queueDragTarget: queueDragTarget,
-		detailDepth:     len(g.detailStack),
-		detailShowAlb:   detailShowAlb,
-		detailSelected:  detailSelected,
-		detailScroll:    detailScroll,
-		detailTitle:     detailTitle,
-		listHash:        lh,
-		state:           snap.State,
-		queueIdx:        snap.Index,
-		queueLen:        len(snap.Queue),
-		trackID:         snap.Track.ID,
-		trackTitle:      snap.Track.Title,
-		trackArtist:     snap.Track.Artist,
-		posSec:          int(snap.Position.Round(time.Second).Seconds()),
-		durSec:          int(snap.Duration.Round(time.Second).Seconds()),
-		autoplay:        snap.Autoplay,
-		artEpoch:        g.artEpoch,
-		pressedWidget:   pressedWidget,
-	}
-}
-
-func toolStatusPath(st ToolStatus) string {
-	if st.Configured != "" {
-		return st.Configured
-	}
-	if st.ResolvedPath != "" {
-		return st.ResolvedPath
-	}
-	return st.Hint
-}
-
-func (g *Game) drawBrowser(screen *ebiten.Image) {
-	if g.browserCacheImg == nil {
-		g.drawBrowserContent(screen, g.browserDeltaY())
-		return
-	}
-	key := g.computeBrowserRenderKey()
-	if !g.browserCacheValid || key != g.browserCacheKey {
-		g.browserCacheImg.Clear()
-		g.drawBrowserContent(g.browserCacheImg, -MainWindowHeight)
-		g.browserCacheKey = key
-		g.browserCacheValid = true
-	}
-	var op ebiten.DrawImageOptions
-	op.Filter = ebiten.FilterNearest
-	op.GeoM.Translate(0, float64(g.plTop()))
-	screen.DrawImage(g.browserCacheImg, &op)
-}
-
-func (g *Game) drawBrowserContent(screen *ebiten.Image, dy int) {
-	topY := MainWindowHeight + dy
-	vector.DrawFilledRect(screen, 0, float32(topY), WindowWidth, BrowserHeight, colPanelBg, false)
-	vector.DrawFilledRect(screen, 0, float32(topY), WindowWidth, 12, colHeaderBg, false)
-	vector.StrokeRect(screen, 0.5, float32(topY)+0.5, WindowWidth-1, BrowserHeight-1, 1, colBorder, false)
-
-	headerLabel := "CATALOG"
-	headerStatus := g.searchStatus
-	if g.showSettings {
-		headerLabel = "SETTINGS"
-		headerStatus = "Config & tools"
-	}
-	ebitenutil.DebugPrintAt(screen, headerLabel, 6, topY)
-	ebitenutil.DebugPrintAt(screen, truncateRunes(headerStatus, 20), 58, topY)
-	g.drawToggleButtonRect(screen, offsetRect(BrowserSettingsBounds, dy), WidgetBrowserSettings, "SET", g.showSettings)
-	g.drawButtonRect(screen, offsetRect(BrowserModePLBounds, dy), WidgetBrowserModePL, "PL")
-
-	if g.showSettings {
-		g.drawSettings(screen, dy)
-		return
-	}
-
-	snap := g.snap
-
-	// Compact Now-Playing strip.
-	artRect := offsetRect(NowPlayingArtBounds, dy)
-	vector.DrawFilledRect(screen, 4, float32(129+dy), 267, 24, colSurfaceBg, false)
-	g.drawScaledImage(screen, g.artworkListImage(snap.Track), artRect)
-	vector.StrokeRect(screen, float32(artRect.Min.X)-0.5, float32(artRect.Min.Y)-0.5, float32(artRect.Dx()+1), float32(artRect.Dy()+1), 1, colBorder, false)
-
-	title := trackDisplayTitle(snap.Track)
-	if title == "" {
-		title = "No track selected"
-	}
-	artist := snap.Track.Artist
-	if artist == "" {
-		artist = snap.State.String()
-	}
-	infoLine := fmt.Sprintf("%s [%s/%s]", truncateRunes(artist, 22), formatClock(snap.Position), formatClock(snap.Duration))
-	ebitenutil.DebugPrintAt(screen, truncateRunes(title, 39), 32, 128+dy)
-	ebitenutil.DebugPrintAt(screen, truncateRunes(infoLine, 39), 32, 139+dy)
-
-	// Browser tabs.
-	g.drawBrowserTabs(screen, dy)
-
-	// Subheader bar: Detail header, Queue header, or Search input.
-	switch {
-	case len(g.detailStack) > 0:
-		cur := g.detailStack[len(g.detailStack)-1]
-		g.drawButtonRect(screen, offsetRect(DetailBackBounds, dy), WidgetDetailBack, "<BACK")
-		detailTitle := cur.detail.Collection.Title
-		if detailTitle == "" {
-			detailTitle = cur.detail.Collection.ID
-		}
-		maxChars := 34
-		if cur.detail.Collection.Kind == catalog.CollectionArtist && len(cur.detail.Albums) > 0 {
-			maxChars = 25
-			toggleLabel := "ALBUMS"
-			if cur.showAlbums {
-				toggleLabel = "SONGS"
-			}
-			g.drawButtonRect(screen, offsetRect(DetailModeBounds, dy), WidgetDetailModeToggle, toggleLabel)
-		}
-		ebitenutil.DebugPrintAt(screen, truncateRunes(detailTitle, maxChars), 52, 171+dy)
-	case g.activeTab == browserTabQueue:
-		ebitenutil.DebugPrintAt(screen, fmt.Sprintf("QUEUE (%d tracks)", len(snap.Queue)), 8, 171+dy)
-		g.drawButtonRect(screen, offsetRect(QueueMoveUpBounds, dy), WidgetQueueMoveUp, "UP")
-		g.drawButtonRect(screen, offsetRect(QueueMoveDownBounds, dy), WidgetQueueMoveDown, "DN")
-		g.drawButtonRect(screen, offsetRect(QueueRemoveBounds, dy), WidgetQueueRemove, "REM")
-		g.drawButtonRect(screen, offsetRect(QueueClearBounds, dy), WidgetQueueClear, "CLR")
-	default:
-		g.drawSearchBar(screen, dy)
-	}
-
-	// List area.
-	listRect := offsetRect(ResultListBounds, dy)
-	vector.DrawFilledRect(screen, float32(listRect.Min.X), float32(listRect.Min.Y), float32(listRect.Dx()), float32(listRect.Dy()), colSurfaceBg, false)
-	vector.StrokeRect(screen, float32(listRect.Min.X)+0.5, float32(listRect.Min.Y)+0.5, float32(listRect.Dx()-1), float32(listRect.Dy()-1), 1, colBorder, false)
-
-	switch {
-	case len(g.detailStack) > 0:
-		cur := g.detailStack[len(g.detailStack)-1]
-		if cur.showAlbums {
-			g.drawCollectionRows(screen, listRect, cur.detail.Albums, cur.scroll, cur.selected, "No albums found")
-		} else {
-			g.drawTrackRows(screen, listRect, cur.detail.Tracks, cur.scroll, cur.selected, -1, "No tracks in collection")
-		}
-	case g.activeTab == browserTabQueue:
-		g.drawTrackRows(screen, listRect, snap.Queue, g.queueScroll, g.queueSelected, snap.Index, "Queue is empty")
-		drawDropIndicator(screen, &g.queueDrag, listRect, ResultRowHeight, VisibleResultRows, g.queueScroll, len(snap.Queue), colFocusBorder, 1)
-	case len(g.collections) > 0:
-		g.drawCollectionRows(screen, listRect, g.collections, g.scrollOffset, g.selectedResult, "No results")
-	case len(g.results) == 0:
-		if g.activeTab == browserTabSongs {
-			ebitenutil.DebugPrintAt(screen, "Press / or click search box", 16, 206+dy)
-			ebitenutil.DebugPrintAt(screen, "to search YTM (yt: for YouTube)", 16, 222+dy)
-			ebitenutil.DebugPrintAt(screen, "2x left-click: clear queue & play", 16, 246+dy)
-			ebitenutil.DebugPrintAt(screen, "Right-click: add to queue", 16, 262+dy)
-		} else {
-			ebitenutil.DebugPrintAt(screen, "Search above to browse "+string(g.activeTab.catalogTab()), 16, 206+dy)
-			ebitenutil.DebugPrintAt(screen, "2x left-click: open item", 16, 230+dy)
-			ebitenutil.DebugPrintAt(screen, "Right-click: add to queue", 16, 246+dy)
-		}
-	default:
-		g.drawTrackRows(screen, listRect, g.results, g.scrollOffset, g.selectedResult, -1, "")
-	}
-
-	// Bottom action bar.
-	playLabel := "PLAY"
-	if len(g.detailStack) == 0 && len(g.collections) > 0 && g.activeTab != browserTabQueue {
-		playLabel = "OPEN"
-	}
-	g.drawButtonRect(screen, offsetRect(BrowserPlayBounds, dy), WidgetBrowserPlay, playLabel)
-	qBtnLabel := "QUEUE"
-	if g.activeTab == browserTabQueue && len(g.detailStack) == 0 {
-		qBtnLabel = "REM"
-	}
-	g.drawButtonRect(screen, offsetRect(BrowserQueueBounds, dy), WidgetBrowserQueue, qBtnLabel)
-	g.drawButtonRect(screen, offsetRect(BrowserImportAllBounds, dy), WidgetBrowserImportAll, "ALL->Q")
-	autoLabel := "AUTO:OF"
-	if snap.Autoplay {
-		autoLabel = "AUTO:ON"
-	}
-	g.drawToggleButtonRect(screen, offsetRect(BrowserAutoplayBounds, dy), WidgetBrowserAutoplay, autoLabel, snap.Autoplay)
-
-	queueSummary := fmt.Sprintf("Q:%d/%d", snap.Index+1, len(snap.Queue))
-	if len(snap.Queue) == 0 {
-		queueSummary = "Q:0/0"
-	}
-	ebitenutil.DebugPrintAt(screen, queueSummary, 190, 327+dy)
-
-	if g.showArtModal {
-		g.drawBrowserArtworkModal(screen, snap, dy)
-	}
-}
-
-func (g *Game) drawBrowserTabs(screen *ebiten.Image, dy int) {
-	tabs := []struct {
-		tab    browserTab
-		id     string
-		bounds image.Rectangle
-		label  string
-	}{
-		{browserTabSongs, WidgetBrowserTabSongs, BrowserTabSongsBounds, "SONGS"},
-		{browserTabPlaylists, WidgetBrowserTabPlaylist, BrowserTabPLBounds, "PLAYLST"},
-		{browserTabAlbums, WidgetBrowserTabAlbums, BrowserTabAlbumsBounds, "ALBUMS"},
-		{browserTabArtists, WidgetBrowserTabArtists, BrowserTabArtistBounds, "ARTISTS"},
-		{browserTabQueue, WidgetBrowserTabQueue, BrowserTabQueueBounds, "QUEUE"},
-	}
-	for _, tb := range tabs {
-		r := offsetRect(tb.bounds, dy)
-		supported := g.supportsBrowserTab(tb.tab)
-		active := g.activeTab == tb.tab && len(g.detailStack) == 0
-		if !supported {
-			vector.DrawFilledRect(screen, float32(r.Min.X), float32(r.Min.Y), float32(r.Dx()), float32(r.Dy()), colButtonMuted, false)
-			vector.StrokeRect(screen, float32(r.Min.X)+0.5, float32(r.Min.Y)+0.5, float32(r.Dx()-1), float32(r.Dy()-1), 1, colBorder, false)
-			ebitenutil.DebugPrintAt(screen, tb.label, r.Min.X+4, r.Min.Y-1)
-			continue
-		}
-		g.drawToggleButtonRect(screen, r, tb.id, tb.label, active)
-	}
-}
-
-func (g *Game) drawSearchBar(screen *ebiten.Image, dy int) {
-	g.syncSearchFieldFromQuery()
-	inputRect := offsetRect(SearchInputBounds, dy)
-	inputBorder := colBorder
-	if g.searchFocused {
-		inputBorder = colFocusBorder
-	}
-	vector.DrawFilledRect(screen, float32(inputRect.Min.X), float32(inputRect.Min.Y), float32(inputRect.Dx()), float32(inputRect.Dy()), colSurfaceBg, false)
-	vector.StrokeRect(screen, float32(inputRect.Min.X)+0.5, float32(inputRect.Min.Y)+0.5, float32(inputRect.Dx()-1), float32(inputRect.Dy()-1), 1, inputBorder, false)
-
-	if g.searchField.Text() == "" && g.searchField.Preedit() == "" && !g.searchFocused {
-		ebitenutil.DebugPrintAt(screen, "Search or playlist URL (/)", inputRect.Min.X+3, inputRect.Min.Y)
-	} else {
-		vis, caretCol, preStart, preEnd := g.searchField.DisplayWindow(30)
-		textX := inputRect.Min.X + 3
-		textY := inputRect.Min.Y
-		ebitenutil.DebugPrintAt(screen, vis, textX, textY)
-		if preStart >= 0 && preEnd > preStart {
-			px := float32(textX + preStart*6)
-			pw := float32((preEnd - preStart) * 6)
-			vector.DrawFilledRect(screen, px, float32(inputRect.Max.Y-3), pw, 1, colPreeditAccent, false)
-		}
-		if g.searchFocused && (g.tick/20)%2 == 0 {
-			cx := float32(textX + caretCol*6)
-			if cx > float32(inputRect.Max.X-3) {
-				cx = float32(inputRect.Max.X - 3)
-			}
-			vector.DrawFilledRect(screen, cx, float32(inputRect.Min.Y+2), 1, float32(inputRect.Dy()-4), colFocusBorder, false)
-		}
-	}
-
-	g.drawButtonRect(screen, offsetRect(SearchSubmitBounds, dy), WidgetSearchSubmit, "GO")
-	g.drawButtonRect(screen, offsetRect(SearchClearBounds, dy), WidgetSearchClear, "CLR")
-}
-
-func (g *Game) drawTrackRows(screen *ebiten.Image, listRect image.Rectangle, tracks []model.Track, scroll, selected, playingIdx int, emptyMsg string) {
-	if len(tracks) == 0 {
-		if emptyMsg != "" {
-			ebitenutil.DebugPrintAt(screen, emptyMsg, listRect.Min.X+10, listRect.Min.Y+16)
-		}
-		return
-	}
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(tracks) {
-			break
-		}
-		tr := tracks[idx]
-		rowY := listRect.Min.Y + row*ResultRowHeight
-
-		rowBg := colSurfaceBg
-		if idx == selected {
-			rowBg = colRowSelected
-		} else if idx == playingIdx {
-			rowBg = colRowPlaying
-		} else if row%2 == 1 {
-			rowBg = colRowAltBg
-		}
-		vector.DrawFilledRect(screen, float32(listRect.Min.X+1), float32(rowY), float32(listRect.Dx()-2), ResultRowHeight, rowBg, false)
-
-		thumbRect := image.Rect(9, rowY+2, 27, rowY+20)
-		g.drawScaledImage(screen, g.artworkListImage(tr), thumbRect)
-
-		title := trackDisplayTitle(tr)
-		if idx == playingIdx {
-			title = "> " + title
-		}
-		ebitenutil.DebugPrintAt(screen, truncateRunes(title, 38), 31, rowY-1)
-		sub := fmt.Sprintf("%s %s", truncateRunes(tr.Artist, 28), formatClock(tr.Duration))
-		ebitenutil.DebugPrintAt(screen, truncateRunes(sub, 38), 31, rowY+9)
-	}
-}
-
-func (g *Game) drawCollectionRows(screen *ebiten.Image, listRect image.Rectangle, items []catalog.Collection, scroll, selected int, emptyMsg string) {
-	if len(items) == 0 {
-		if emptyMsg != "" {
-			ebitenutil.DebugPrintAt(screen, emptyMsg, listRect.Min.X+10, listRect.Min.Y+16)
-		}
-		return
-	}
-	for row := 0; row < VisibleResultRows; row++ {
-		idx := scroll + row
-		if idx >= len(items) {
-			break
-		}
-		col := items[idx]
-		rowY := listRect.Min.Y + row*ResultRowHeight
-
-		rowBg := colSurfaceBg
-		if idx == selected {
-			rowBg = colRowSelected
-		} else if row%2 == 1 {
-			rowBg = colRowAltBg
-		}
-		vector.DrawFilledRect(screen, float32(listRect.Min.X+1), float32(rowY), float32(listRect.Dx()-2), ResultRowHeight, rowBg, false)
-
-		thumbRect := image.Rect(9, rowY+2, 27, rowY+20)
-		g.drawScaledImage(screen, g.artworkListImage(model.Track{ID: col.ID, ThumbnailURL: col.ThumbnailURL}), thumbRect)
-
-		badge := "[PL]"
-		switch col.Kind {
-		case catalog.CollectionAlbum:
-			badge = "[AL]"
-		case catalog.CollectionArtist:
-			badge = "[AR]"
-		}
-		ebitenutil.DebugPrintAt(screen, truncateRunes(badge+" "+col.Title, 38), 31, rowY-1)
-		sub := col.Subtitle
-		if sub == "" {
-			sub = string(col.Kind)
-		}
-		ebitenutil.DebugPrintAt(screen, truncateRunes(sub, 38), 31, rowY+9)
-	}
-}
-
-func (g *Game) drawBrowserArtworkModal(screen *ebiten.Image, snap playback.Snapshot, dy int) {
-	vector.DrawFilledRect(screen, 0, float32(MainWindowHeight+dy), WindowWidth, BrowserHeight, colModalBg, false)
-	modalRect := offsetRect(ArtModalBounds, dy)
-	g.drawScaledImage(screen, g.artworkNowPlayingImage(snap.Track), modalRect)
-	vector.StrokeRect(screen, float32(modalRect.Min.X)-0.5, float32(modalRect.Min.Y)-0.5, float32(modalRect.Dx()+1), float32(modalRect.Dy()+1), 1, colFocusBorder, false)
-	ebitenutil.DebugPrintAt(screen, truncateRunes(trackDisplayTitle(snap.Track), 38), 16, 328+dy)
-}
-
-func (g *Game) drawButtonRect(screen *ebiten.Image, rect image.Rectangle, widgetID, label string) {
-	g.drawToggleButtonRect(screen, rect, widgetID, label, false)
-}
-
-func (g *Game) drawToggleButtonRect(screen *ebiten.Image, rect image.Rectangle, widgetID, label string, active bool) {
-	bg := colButtonBg
-	border := colBorder
-	if active {
-		bg = colButtonActive
-		border = colFocusBorder
-	}
-	if g.pointer.Active() == widgetID && g.pointer.Pressed() {
-		bg = colButtonActive
-	}
-	vector.DrawFilledRect(screen, float32(rect.Min.X), float32(rect.Min.Y), float32(rect.Dx()), float32(rect.Dy()), bg, false)
-	vector.StrokeRect(screen, float32(rect.Min.X)+0.5, float32(rect.Min.Y)+0.5, float32(rect.Dx()-1), float32(rect.Dy()-1), 1, border, false)
-	ebitenutil.DebugPrintAt(screen, label, rect.Min.X+4, rect.Min.Y)
-}
-
-func (g *Game) drawScaledImage(dst, src *ebiten.Image, rect image.Rectangle) {
-	if src == nil {
-		vector.DrawFilledRect(dst, float32(rect.Min.X), float32(rect.Min.Y), float32(rect.Dx()), float32(rect.Dy()), colHeaderBg, false)
-		return
-	}
-	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
-	if sw <= 0 || sh <= 0 {
-		return
-	}
-	var op ebiten.DrawImageOptions
-	op.Filter = ebiten.FilterLinear
-	op.GeoM.Scale(float64(rect.Dx())/float64(sw), float64(rect.Dy())/float64(sh))
-	op.GeoM.Translate(float64(rect.Min.X), float64(rect.Min.Y))
-	dst.DrawImage(src, &op)
-}
-
-func (g *Game) artworkListImage(tr model.Track) *ebiten.Image {
-	vid := model.NormalizeTrackID(tr.ID)
-	if vid != "" {
-		if tex, ok := g.artTex[vid]; ok && tex.list != nil {
-			return tex.list
-		}
-	}
-	return g.artPlaceholder
-}
-
-func (g *Game) artworkNowPlayingImage(tr model.Track) *ebiten.Image {
-	vid := model.NormalizeTrackID(tr.ID)
-	if vid != "" {
-		if tex, ok := g.artTex[vid]; ok {
-			if tex.nowPlaying != nil {
-				return tex.nowPlaying
-			}
-			if tex.list != nil {
-				return tex.list
-			}
-		}
-	}
-	return g.artPlaceholder
-}
-
-func trackDisplayTitle(tr model.Track) string {
-	if tr.Title != "" {
-		return tr.Title
-	}
-	return tr.ID
-}
-
-func formatClock(d time.Duration) string {
-	if d <= 0 {
-		return "--:--"
-	}
-	total := int(d.Round(time.Second).Seconds())
-	return fmt.Sprintf("%d:%02d", total/60, total%60)
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 || s == "" {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	if max <= 3 {
-		return string(r[:max])
-	}
-	return string(r[:max-3]) + "..."
-}
-
-func tailRunes(s string, max int) string {
-	if max <= 0 || s == "" {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[len(r)-max:])
-}
-
-var _ = utf8.RuneCountInString

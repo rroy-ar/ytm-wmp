@@ -563,7 +563,7 @@ func (g *Game) Update() error {
 		g.plMenu = plMenuNone
 	}
 
-	g.updateSearchIME()
+	g.updateTextIME()
 	g.handleKeys()
 	marqueeDiv := uint64(marqueeStepFrames)
 	if !g.windowFocused {

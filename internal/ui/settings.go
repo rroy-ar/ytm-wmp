@@ -13,7 +13,6 @@ import (
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
-	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
@@ -439,46 +438,14 @@ func (g *Game) handleSettingsKeys() bool {
 	if !g.showSettings || g.editTarget == editTargetNone {
 		return false
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		g.editTarget = editTargetNone
-		return true
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeyKPEnter) {
-		g.applySettingsEdit()
-		return true
-	}
-	if isPasteJustPressed() {
-		g.pasteSettingsEdit()
-		return true
-	}
-	if isClearLineJustPressed() {
-		g.editField.Clear()
-		return true
-	}
-	if dur := inpututil.KeyPressDuration(ebiten.KeyLeft); dur == 1 || (dur > 20 && dur%3 == 0) {
-		g.editField.MoveLeft()
-	}
-	if dur := inpututil.KeyPressDuration(ebiten.KeyRight); dur == 1 || (dur > 20 && dur%3 == 0) {
-		g.editField.MoveRight()
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyHome) {
-		g.editField.Home()
-	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyEnd) {
-		g.editField.End()
-	}
-	ctrlWithoutAlt := ebiten.IsKeyPressed(ebiten.KeyControl) && !ebiten.IsKeyPressed(ebiten.KeyAlt)
-	if !ctrlWithoutAlt && !ebiten.IsKeyPressed(ebiten.KeyMeta) {
-		if chars := ebiten.AppendInputChars(nil); len(chars) > 0 {
-			g.editField.Insert(string(chars))
-		}
-	}
-	if dur := inpututil.KeyPressDuration(ebiten.KeyBackspace); dur == 1 || (dur > 20 && dur%3 == 0) {
-		g.editField.Backspace()
-	}
-	if dur := inpututil.KeyPressDuration(ebiten.KeyDelete); dur == 1 || (dur > 20 && dur%3 == 0) {
-		g.editField.Delete()
-	}
+	g.editField.HandleKeys(textKeyCallbacks{
+		OnCancel: func() {
+			g.editField.ConfirmIME()
+			g.editTarget = editTargetNone
+		},
+		OnSubmit: g.applySettingsEdit,
+		OnPaste:  g.pasteSettingsEdit,
+	})
 	return true
 }
 
@@ -624,17 +591,7 @@ func (g *Game) drawSettings(screen *ebiten.Image, dy int) {
 	if g.editTarget != editTargetNone {
 		inRect := offsetRect(SettingsInlineInputBounds, dy)
 		vector.DrawFilledRect(screen, 4, float32(inRect.Min.Y-2), 267, 21, colHeaderBg, false)
-		vector.DrawFilledRect(screen, float32(inRect.Min.X), float32(inRect.Min.Y), float32(inRect.Dx()), float32(inRect.Dy()), colSurfaceBg, false)
-		vector.StrokeRect(screen, float32(inRect.Min.X)+0.5, float32(inRect.Min.Y)+0.5, float32(inRect.Dx()-1), float32(inRect.Dy()-1), 1, colFocusBorder, false)
-		vis, caretCol, _, _ := g.editField.DisplayWindow(24)
-		ebitenutil.DebugPrintAt(screen, vis, inRect.Min.X+3, inRect.Min.Y)
-		if (g.tick/20)%2 == 0 {
-			cx := float32(inRect.Min.X + 3 + caretCol*6)
-			if cx > float32(inRect.Max.X-3) {
-				cx = float32(inRect.Max.X - 3)
-			}
-			vector.DrawFilledRect(screen, cx, float32(inRect.Min.Y+2), 1, float32(inRect.Dy()-4), colFocusBorder, false)
-		}
+		g.editField.Draw(screen, inRect, true, "", 24, (g.tick/20)%2 == 0)
 		g.drawButtonRect(screen, offsetRect(SettingsInlineApplyBounds, dy), WidgetSettingsInlineApply, "OK")
 		g.drawButtonRect(screen, offsetRect(SettingsInlinePasteBounds, dy), WidgetSettingsInlinePaste, "PST")
 		g.drawButtonRect(screen, offsetRect(SettingsInlineCancelBounds, dy), WidgetSettingsInlineCancel, "ESC")

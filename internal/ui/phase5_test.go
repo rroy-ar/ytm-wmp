@@ -529,3 +529,24 @@ func TestConfigPersistenceColdStartRoundTrip(t *testing.T) {
 			g2.showEQ, g2.hidePL, g2.browserMode, g2.timeRemaining, g2.scale, g2.bufferMs, g2.searchQuery)
 	}
 }
+
+func TestBrowserArtistAlbumsListViewIsCollection(t *testing.T) {
+	g := NewGame(context.Background(), nil, newFakeController(), &fakeAudioLifecycle{})
+	defer g.Close()
+	g.browserMode = true
+	g.detailStack = []detailFrame{{
+		detail: catalog.CollectionDetail{
+			Collection: catalog.Collection{ID: "UC123", Kind: catalog.CollectionArtist, Title: "Daft Punk"},
+			Albums:     []catalog.Collection{{ID: "MPRE1", Kind: catalog.CollectionAlbum, Title: "Discovery"}},
+			Tracks:     []model.Track{{ID: "0wRYvsfhsR8", Title: "One More Time"}},
+		},
+		showAlbums: true,
+	}}
+	if view := g.activeBrowserList(); view.kind != browserListDetailAlbums || !view.isCollections() {
+		t.Fatalf("artist albums view = %+v, want browserListDetailAlbums / isCollections=true", view)
+	}
+	g.detailStack[0].showAlbums = false
+	if view := g.activeBrowserList(); view.kind != browserListDetailTracks || view.isCollections() {
+		t.Fatalf("artist tracks view = %+v, want browserListDetailTracks / isCollections=false", view)
+	}
+}

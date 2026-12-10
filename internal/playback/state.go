@@ -5,6 +5,7 @@ package playback
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rroy-ar/ytm-wmp/internal/model"
@@ -63,6 +64,18 @@ func (r RepeatMode) String() string {
 		return "one"
 	default:
 		return fmt.Sprintf("RepeatMode(%d)", int(r))
+	}
+}
+
+// ParseRepeatMode parses a persisted or user-supplied repeat mode string.
+func ParseRepeatMode(raw string) RepeatMode {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "all":
+		return RepeatAll
+	case "one":
+		return RepeatOne
+	default:
+		return RepeatOff
 	}
 }
 
@@ -137,6 +150,9 @@ type Snapshot struct {
 	Shuffle   bool
 	Repeat    RepeatMode
 	Autoplay  bool
+	CanGoNext bool
+	SeekSeq   uint64
+	QueueRev  uint64
 	LastError string
 }
 
@@ -149,10 +165,12 @@ type Play struct{}
 type PlayIndex struct{ Index int }
 type Pause struct{}
 type Resume struct{}
+type TogglePlayPause struct{}
 type Stop struct{}
 type Next struct{}
 type Prev struct{}
 type Seek struct{ Position time.Duration }
+type SeekRelative struct{ Delta time.Duration }
 type SetVolume struct{ Volume float64 }
 type SetQueue struct {
 	Tracks   []model.Track
@@ -171,24 +189,26 @@ type SetShuffle struct{ Enabled bool }
 type SetRepeat struct{ Mode RepeatMode }
 type SetAutoplay struct{ Enabled bool }
 
-func (Play) isCommand()          {}
-func (PlayIndex) isCommand()     {}
-func (Pause) isCommand()         {}
-func (Resume) isCommand()        {}
-func (Stop) isCommand()          {}
-func (Next) isCommand()          {}
-func (Prev) isCommand()          {}
-func (Seek) isCommand()          {}
-func (SetVolume) isCommand()     {}
-func (SetQueue) isCommand()      {}
-func (Enqueue) isCommand()       {}
-func (RemoveIndices) isCommand() {}
-func (MoveTracks) isCommand()    {}
-func (SortQueue) isCommand()     {}
-func (UpdateTrack) isCommand()   {}
-func (SetShuffle) isCommand()    {}
-func (SetRepeat) isCommand()     {}
-func (SetAutoplay) isCommand()   {}
+func (Play) isCommand()            {}
+func (PlayIndex) isCommand()       {}
+func (Pause) isCommand()           {}
+func (Resume) isCommand()          {}
+func (TogglePlayPause) isCommand() {}
+func (Stop) isCommand()            {}
+func (Next) isCommand()            {}
+func (Prev) isCommand()            {}
+func (Seek) isCommand()            {}
+func (SeekRelative) isCommand()    {}
+func (SetVolume) isCommand()       {}
+func (SetQueue) isCommand()        {}
+func (Enqueue) isCommand()         {}
+func (RemoveIndices) isCommand()   {}
+func (MoveTracks) isCommand()      {}
+func (SortQueue) isCommand()       {}
+func (UpdateTrack) isCommand()     {}
+func (SetShuffle) isCommand()      {}
+func (SetRepeat) isCommand()       {}
+func (SetAutoplay) isCommand()     {}
 
 // Event is a sealed output notification emitted by the playback actor.
 type Event interface {

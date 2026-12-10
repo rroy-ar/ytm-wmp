@@ -1462,3 +1462,52 @@ func TestControllerRetryAttemptTwoPauseSync(t *testing.T) {
 	cancel()
 	waitDone(t, ctrl)
 }
+
+func TestControllerToggleSeekRelativeAndInitialState(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	resolver := newFakeResolver()
+	opener := newFakeOpener()
+	sink := newFakeSink()
+	tracks := makeTracks(3)
+	tracks[0].Duration = 120 * time.Second
+
+	ctrl := NewController(
+		resolver,
+		opener,
+		sink,
+		WithInitialState(tracks, 0, 0.4, false, RepeatAll, true),
+	)
+	preSnap := ctrl.Snapshot()
+	if preSnap.Volume != 0.4 || preSnap.Repeat != RepeatAll || !preSnap.CanGoNext || len(preSnap.Queue) != 3 {
+		t.Fatalf("pre-Run Snapshot = %+v", preSnap)
+	}
+	go ctrl.Run(ctx)
+	waitTrackPlaying(t, ctrl, "track-00")
+
+	// TogglePlayPause pauses and resumes.
+	ctrl.Send(TogglePlayPause{})
+	waitState(t, ctrl, StatePaused)
+	ctrl.Send(TogglePlayPause{})
+	waitState(t, ctrl, StatePlaying)
+
+	// SeekRelative bumps SeekSeq and updates Position.
+	seqBefore := ctrl.Snapshot().SeekSeq
+	ctrl.Send(SeekRelative{Delta: 25 * time.Second})
+	waitCondition(t, func() bool {
+		s := ctrl.Snapshot()
+		return s.State == StatePlaying && s.SeekSeq > seqBefore
+	})
+	if got := ctrl.Snapshot().Position; got != 25*time.Second {
+		t.Fatalf("SeekRelative position = %v, want 25s", got)
+	}
+
+	// ParseRepeatMode handles all variants cleanly.
+	if ParseRepeatMode(" ALL ") != RepeatAll || ParseRepeatMode("one") != RepeatOne || ParseRepeatMode("bogus") != RepeatOff {
+		t.Fatal("ParseRepeatMode returned unexpected mode")
+	}
+
+	cancel()
+	waitDone(t, ctrl)
+}

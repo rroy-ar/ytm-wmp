@@ -95,6 +95,20 @@ func WithAutoplay(enabled bool) Option {
 	}
 }
 
+// WithInitialState seeds initial queue, volume, shuffle, repeat, and optional
+// auto-play before Run begins without emitting spurious change events.
+func WithInitialState(tracks []model.Track, index int, volume float64, shuffle bool, repeat RepeatMode, autoPlay bool) Option {
+	return func(c *Controller) {
+		c.hasInitState = true
+		c.initTracks = append([]model.Track(nil), tracks...)
+		c.initIndex = index
+		c.initVolume = audio.ClampVolume(volume)
+		c.initShuffle = shuffle
+		c.initRepeat = repeat
+		c.initAutoPlay = autoPlay
+	}
+}
+
 // Controller owns the playback actor goroutine, queue, and atomic Snapshot.
 type Controller struct {
 	resolver Resolver
@@ -102,6 +116,14 @@ type Controller struct {
 	sink     Sink
 	radio    RadioProvider
 	autoplay bool
+
+	hasInitState bool
+	initTracks   []model.Track
+	initIndex    int
+	initVolume   float64
+	initShuffle  bool
+	initRepeat   RepeatMode
+	initAutoPlay bool
 
 	intn           func(int) int
 	prefetchWindow time.Duration
@@ -125,6 +147,7 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 		resolver:       resolver,
 		opener:         opener,
 		sink:           sink,
+		initVolume:     1,
 		prefetchWindow: defaultPrefetchWindow,
 		tickInterval:   defaultTickInterval,
 		commands:       make(chan Command, 32),
@@ -133,13 +156,31 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 		done:           make(chan struct{}),
 	}
 	for _, opt := range opts {
-		opt(c)
+		if opt != nil {
+			opt(c)
+		}
 	}
+	q := newQueue(c.intn)
+	if c.hasInitState {
+		q.SetShuffle(c.initShuffle)
+		q.SetRepeat(c.initRepeat)
+		q.Set(c.initTracks, c.initIndex)
+	}
+	track, _ := q.Current()
+	autoplay := c.autoplay && c.radio != nil
 	c.snap.Store(&snapshotState{
 		snap: Snapshot{
-			State:  StateIdle,
-			Index:  -1,
-			Volume: 1,
+			State:     StateIdle,
+			Track:     track,
+			Duration:  track.Duration,
+			Volume:    c.initVolume,
+			Queue:     q.TracksCopy(),
+			Index:     q.Index(),
+			Shuffle:   q.Shuffle(),
+			Repeat:    q.Repeat(),
+			Autoplay:  autoplay,
+			CanGoNext: q.CanGoNext(autoplay && q.Repeat() == RepeatOff),
+			QueueRev:  q.Rev(),
 		},
 	})
 	return c
@@ -169,22 +210,33 @@ func (c *Controller) Events() <-chan Event {
 // Snapshot returns a race-free copy of the current playback state.
 // The returned Queue slice is immutable and shared until the queue changes.
 func (c *Controller) Snapshot() Snapshot {
+	for i := 0; i < 3; i++ {
+		cur := c.snap.Load()
+		if cur == nil {
+			return Snapshot{State: StateIdle, Index: -1, Volume: 1}
+		}
+		out := cur.snap
+		switch out.State {
+		case StatePlaying, StatePaused:
+			pos := cur.baseOffset + c.sink.Position()
+			// Re-read if the actor switched tracks/offsets concurrently with sink.Position().
+			if latest := c.snap.Load(); latest != cur && latest != nil {
+				continue
+			}
+			if out.Duration > 0 && pos > out.Duration {
+				pos = out.Duration
+			}
+			out.Position = pos
+		case StateSeeking:
+			out.Position = cur.baseOffset
+		}
+		return out
+	}
 	cur := c.snap.Load()
 	if cur == nil {
 		return Snapshot{State: StateIdle, Index: -1, Volume: 1}
 	}
-	out := cur.snap
-	switch out.State {
-	case StatePlaying, StatePaused:
-		pos := cur.baseOffset + c.sink.Position()
-		if out.Duration > 0 && pos > out.Duration {
-			pos = out.Duration
-		}
-		out.Position = pos
-	case StateSeeking:
-		out.Position = cur.baseOffset
-	}
-	return out
+	return cur.snap
 }
 
 // Done is closed when Run has stopped all worker goroutines and exited.
@@ -237,13 +289,47 @@ func (c *Controller) Run(ctx context.Context) {
 		ctx:      ctx,
 		q:        newQueue(c.intn),
 		state:    StateIdle,
-		volume:   1,
+		volume:   c.initVolume,
 		autoplay: c.autoplay && c.radio != nil,
 	}
-	a.publish()
+	if c.hasInitState {
+		a.q.SetShuffle(c.initShuffle)
+		a.q.SetRepeat(c.initRepeat)
+		a.q.Set(c.initTracks, c.initIndex)
+		c.sink.SetVolume(a.volume)
+		if c.initAutoPlay {
+			if track, ok := a.q.Current(); ok {
+				a.startTrack(track, 0, StateResolving, false)
+			} else {
+				a.publish()
+			}
+		} else {
+			a.publish()
+		}
+	} else {
+		a.publish()
+	}
 
-	ticker := time.NewTicker(c.tickInterval)
-	defer ticker.Stop()
+	var ticker *time.Ticker
+	var tickC <-chan time.Time
+	syncTicker := func() {
+		if a.state == StatePlaying {
+			if ticker == nil {
+				ticker = time.NewTicker(c.tickInterval)
+				tickC = ticker.C
+			}
+		} else if ticker != nil {
+			ticker.Stop()
+			ticker = nil
+			tickC = nil
+		}
+	}
+	syncTicker()
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
 
 	for {
 		select {
@@ -252,9 +338,11 @@ func (c *Controller) Run(ctx context.Context) {
 			return
 		case cmd := <-c.commands:
 			a.handleCommand(cmd)
+			syncTicker()
 		case msg := <-c.workerCh:
 			a.handleWorker(msg)
-		case <-ticker.C:
+			syncTicker()
+		case <-tickC:
 			a.maybePrefetch()
 		}
 	}
@@ -355,6 +443,7 @@ type actor struct {
 	lastError      string
 	pauseRequested bool
 	autoplay       bool
+	seekSeq        uint64
 
 	gen      uint64
 	active   taskSlot
@@ -377,6 +466,8 @@ func (a *actor) handleCommand(cmd Command) {
 		a.cmdPause()
 	case Resume:
 		a.cmdResume()
+	case TogglePlayPause:
+		a.cmdTogglePlayPause()
 	case Stop:
 		a.cmdStop()
 	case Next:
@@ -385,6 +476,8 @@ func (a *actor) handleCommand(cmd Command) {
 		a.cmdPrev()
 	case Seek:
 		a.cmdSeek(c.Position)
+	case SeekRelative:
+		a.cmdSeekRelative(c.Delta)
 	case SetVolume:
 		a.cmdSetVolume(c.Volume)
 	case SetQueue:
@@ -478,6 +571,23 @@ func (a *actor) cmdResume() {
 	}
 }
 
+func (a *actor) cmdTogglePlayPause() {
+	switch a.state {
+	case StatePlaying:
+		a.cmdPause()
+	case StatePaused:
+		a.cmdResume()
+	case StateResolving, StateSeeking:
+		if a.pauseRequested {
+			a.cmdResume()
+		} else {
+			a.cmdPause()
+		}
+	default:
+		a.cmdPlay()
+	}
+}
+
 func (a *actor) resetTo(state State) {
 	a.gen++
 	a.pauseRequested = false
@@ -536,6 +646,17 @@ func (a *actor) cmdPrev() {
 	}
 }
 
+func (a *actor) cmdSeekRelative(delta time.Duration) {
+	if a.state != StatePlaying && a.state != StatePaused && a.state != StateSeeking {
+		return
+	}
+	curPos := a.baseOffset
+	if a.state == StatePlaying || a.state == StatePaused {
+		curPos += a.ctrl.sink.Position()
+	}
+	a.cmdSeek(curPos + delta)
+}
+
 func (a *actor) cmdSeek(pos time.Duration) {
 	if a.state != StatePlaying && a.state != StatePaused && a.state != StateSeeking {
 		return
@@ -550,6 +671,7 @@ func (a *actor) cmdSeek(pos time.Duration) {
 	if track.Duration > 0 && pos > track.Duration {
 		pos = track.Duration
 	}
+	a.seekSeq++
 	keepPaused := a.state == StatePaused || (a.state == StateSeeking && a.pauseRequested)
 	a.startTrack(track, pos, StateSeeking, keepPaused)
 }
@@ -869,6 +991,9 @@ func (a *actor) publish() {
 		Shuffle:   a.q.Shuffle(),
 		Repeat:    a.q.Repeat(),
 		Autoplay:  a.autoplay,
+		CanGoNext: a.q.CanGoNext(a.canAutoplay()),
+		SeekSeq:   a.seekSeq,
+		QueueRev:  a.q.Rev(),
 		LastError: a.lastError,
 	}
 	a.ctrl.snap.Store(&snapshotState{

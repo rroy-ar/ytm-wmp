@@ -540,21 +540,21 @@ func (g *Game) Update() error {
 	suppressClick := false
 	if !g.hidePL && !g.shadePL {
 		if g.browserMode {
-			g.clearPlaylistDrag()
-			g.plDragCanceled = false
+			g.plDrag.clear()
+			g.plDrag.canceled = false
 			g.ensureBrowserCache()
 			suppressClick = g.updateBrowserQueueDrag(dy, cursorY, mousePressed, justPressed)
 		} else {
-			g.clearBrowserQueueDrag()
-			g.queueDragCanceled = false
+			g.queueDrag.clear()
+			g.queueDrag.canceled = false
 			g.ensurePlaylistCache()
 			suppressClick = g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed, justPressed)
 		}
 	} else {
-		g.clearPlaylistDrag()
-		g.plDragCanceled = false
-		g.clearBrowserQueueDrag()
-		g.queueDragCanceled = false
+		g.plDrag.clear()
+		g.plDrag.canceled = false
+		g.queueDrag.clear()
+		g.queueDrag.canceled = false
 	}
 
 	if clicked != "" && !suppressClick {

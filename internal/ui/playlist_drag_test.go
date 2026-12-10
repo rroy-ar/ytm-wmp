@@ -73,15 +73,15 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 	if suppress {
 		t.Fatal("press unexpectedly suppressed click")
 	}
-	if !g.plDragArmed || g.plDragActive {
-		t.Fatalf("after press: armed=%v active=%v, want true, false", g.plDragArmed, g.plDragActive)
+	if !g.plDrag.armed || g.plDrag.active {
+		t.Fatalf("after press: armed=%v active=%v, want true, false", g.plDrag.armed, g.plDrag.active)
 	}
 
 	// Move past threshold to bottom edge of row 3 (slot 4).
 	_, yEnd := playlistRowPoint(topY, 3, 10)
 	stepPlaylistDragInput(g, topY, x, yEnd, true)
-	if !g.plDragActive || g.plDragTarget != 4 {
-		t.Fatalf("during drag: active=%v target=%d, want true, 4", g.plDragActive, g.plDragTarget)
+	if !g.plDrag.active || g.plDrag.target != 4 {
+		t.Fatalf("during drag: active=%v target=%d, want true, 4", g.plDrag.active, g.plDrag.target)
 	}
 
 	clicked, suppress := stepPlaylistDragInput(g, topY, x, yEnd, false)
@@ -107,8 +107,8 @@ func TestPlaylistDragSingleTrackUpAndDown(t *testing.T) {
 	stepPlaylistDragInput(g, topY, x, yStartUp, true)
 	_, yEndUp := playlistRowPoint(topY, 0, 2)
 	stepPlaylistDragInput(g, topY, x, yEndUp, true)
-	if g.plDragTarget != 0 {
-		t.Fatalf("upward drag target = %d, want 0", g.plDragTarget)
+	if g.plDrag.target != 0 {
+		t.Fatalf("upward drag target = %d, want 0", g.plDrag.target)
 	}
 	_, suppress = stepPlaylistDragInput(g, topY, x, yEndUp, false)
 	if !suppress {
@@ -185,7 +185,7 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 	// 1. Sub-threshold jitter (< 4px) does not activate drag or suppress click.
 	stepPlaylistDragInput(g, topY, x, yRow1, true)
 	stepPlaylistDragInput(g, topY, x, yRow1+2, true)
-	if g.plDragActive {
+	if g.plDrag.active {
 		t.Fatal("sub-threshold move should not activate drag")
 	}
 	clicked, suppress := stepPlaylistDragInput(g, topY, x, yRow1+2, false)
@@ -196,7 +196,7 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 	// 2. Dragging onto same row's no-op slot suppresses click and emits no command.
 	stepPlaylistDragInput(g, topY, x, yRow1, true)
 	stepPlaylistDragInput(g, topY, x, yRow1+5, true) // still slot 1 or 2 (no-op for row 1)
-	if !g.plDragActive {
+	if !g.plDrag.active {
 		t.Fatal("expected drag active after >4px move")
 	}
 	_, suppress = stepPlaylistDragInput(g, topY, x, yRow1+5, false)
@@ -210,7 +210,7 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 	// 3. Ctrl or Shift held, or popup menu open -> does not arm drag.
 	g.pointer.Update(x, yRow1, true, g.activeWidgets())
 	g.updatePlaylistDragAt(topY, yRow1, true, true, true, false)
-	if g.plDragArmed {
+	if g.plDrag.armed {
 		t.Fatal("Ctrl-held press should not arm drag")
 	}
 	g.pointer.Update(x, yRow1, false, g.activeWidgets())
@@ -218,7 +218,7 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 
 	g.pointer.Update(x, yRow1, true, g.activeWidgets())
 	g.updatePlaylistDragAt(topY, yRow1, true, true, false, true)
-	if g.plDragArmed {
+	if g.plDrag.armed {
 		t.Fatal("Shift-held press should not arm drag")
 	}
 	g.pointer.Update(x, yRow1, false, g.activeWidgets())
@@ -226,7 +226,7 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 
 	g.plMenu = plMenuAdd
 	stepPlaylistDragInput(g, topY, x, yRow1, true)
-	if g.plDragArmed {
+	if g.plDrag.armed {
 		t.Fatal("press while popup menu open should not arm drag")
 	}
 	stepPlaylistDragInput(g, topY, x, yRow1, false)
@@ -236,14 +236,14 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 	stepPlaylistDragInput(g, topY, x, yRow1, true)
 	_, yRow3 := playlistRowPoint(topY, 3, 10)
 	stepPlaylistDragInput(g, topY, x, yRow3, true)
-	if !g.plDragActive {
+	if !g.plDrag.active {
 		t.Fatal("expected active drag before Escape")
 	}
 	if !g.cancelPlaylistDrag() {
 		t.Fatal("cancelPlaylistDrag = false, want true")
 	}
-	if g.plDragActive || !g.plDragCanceled {
-		t.Fatalf("after cancel: active=%v canceled=%v", g.plDragActive, g.plDragCanceled)
+	if g.plDrag.active || !g.plDrag.canceled {
+		t.Fatalf("after cancel: active=%v canceled=%v", g.plDrag.active, g.plDrag.canceled)
 	}
 	_, suppress = stepPlaylistDragInput(g, topY, x, yRow3, false)
 	if !suppress {
@@ -253,12 +253,12 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 		t.Fatalf("canceled drag sent commands: %#v", ctrl.sentCommands())
 	}
 
-	// 5. Window focus loss or external queue length change cancels active drag.
+	// 5. Window focus loss or external queue length/rev change cancels active drag.
 	stepPlaylistDragInput(g, topY, x, yRow1, true)
 	stepPlaylistDragInput(g, topY, x, yRow3, true)
 	g.windowFocused = false
 	stepPlaylistDragInput(g, topY, x, yRow3, true)
-	if g.plDragActive || g.plDragArmed {
+	if g.plDrag.active || g.plDrag.armed {
 		t.Fatal("focus loss should cancel drag")
 	}
 	stepPlaylistDragInput(g, topY, x, yRow3, false)
@@ -270,8 +270,20 @@ func TestPlaylistDragThresholdNoOpModifiersCancelAndGuards(t *testing.T) {
 	if err := g.Update(); err != nil {
 		t.Fatalf("Update = %v", err)
 	}
-	if g.plDragActive || g.plDragArmed {
+	if g.plDrag.active || g.plDrag.armed {
 		t.Fatal("external queue resize should cancel drag")
+	}
+
+	// 6. QueueRev bump even with identical queue length cancels active drag.
+	stepPlaylistDragInput(g, topY, x, yRow1, false)
+	stepPlaylistDragInput(g, topY, x, yRow1, true)
+	stepPlaylistDragInput(g, topY, x, yRow3, true)
+	ctrl.setSnapshot(playback.Snapshot{Queue: makeDragTestTracks(3), QueueRev: 7, Index: 0})
+	if err := g.Update(); err != nil {
+		t.Fatalf("Update = %v", err)
+	}
+	if g.plDrag.active || g.plDrag.armed {
+		t.Fatal("QueueRev change with identical queue length should cancel drag")
 	}
 }
 
@@ -286,14 +298,14 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 	x, yRow2 := playlistRowPoint(topY, 2, 6)
 	stepPlaylistDragInput(g, topY, x, yRow2, true)
 	yBelow := topY + 196
-	for i := 0; i < plDragFastScrollTicks; i++ {
+	for i := 0; i < listDragFastScrollTicks; i++ {
 		stepPlaylistDragInput(g, topY, x, yBelow, true)
 	}
 	if g.plScroll != 1 {
 		t.Fatalf("plScroll after bottom-edge drag = %d, want 1", g.plScroll)
 	}
-	if g.plDragTarget != 14 {
-		t.Fatalf("plDragTarget after scroll = %d, want 14", g.plDragTarget)
+	if g.plDrag.target != 14 {
+		t.Fatalf("plDrag.target after scroll = %d, want 14", g.plDrag.target)
 	}
 
 	// Drawing while dragging updates playlistRenderKey and renders cleanly.
@@ -304,14 +316,14 @@ func TestPlaylistDragAutoScrollAndRenderCache(t *testing.T) {
 
 	// Drag past top edge to scroll back up to 0.
 	yAbove := topY + 18
-	for i := 0; i < plDragFastScrollTicks; i++ {
+	for i := 0; i < listDragFastScrollTicks; i++ {
 		stepPlaylistDragInput(g, topY, x, yAbove, true)
 	}
 	if g.plScroll != 0 {
 		t.Fatalf("plScroll after top-edge drag = %d, want 0", g.plScroll)
 	}
-	if g.plDragTarget != 0 {
-		t.Fatalf("plDragTarget at top edge = %d, want 0", g.plDragTarget)
+	if g.plDrag.target != 0 {
+		t.Fatalf("plDrag.target at top edge = %d, want 0", g.plDrag.target)
 	}
 
 	// Release at top -> MoveTracks{Indices:[2], Target:0} and cache stabilizes.
@@ -359,13 +371,13 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	// 1. Drag row 1 down past row 4 (slot 5 -> MoveTracks{[1], 5}) and suppress click.
 	x, yStart := browserQueueRowPoint(dy, 1, 11)
 	stepBrowserQueueDragInput(g, dy, x, yStart, true)
-	if !g.queueDragArmed || g.queueDragActive {
-		t.Fatalf("after press: armed=%v active=%v, want true, false", g.queueDragArmed, g.queueDragActive)
+	if !g.queueDrag.armed || g.queueDrag.active {
+		t.Fatalf("after press: armed=%v active=%v, want true, false", g.queueDrag.armed, g.queueDrag.active)
 	}
 	_, yEnd := browserQueueRowPoint(dy, 4, 17)
 	stepBrowserQueueDragInput(g, dy, x, yEnd, true)
-	if !g.queueDragActive || g.queueDragTarget != 5 {
-		t.Fatalf("during drag: active=%v target=%d, want true, 5", g.queueDragActive, g.queueDragTarget)
+	if !g.queueDrag.active || g.queueDrag.target != 5 {
+		t.Fatalf("during drag: active=%v target=%d, want true, 5", g.queueDrag.active, g.queueDrag.target)
 	}
 
 	g.Draw(screen)
@@ -426,11 +438,11 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	g.queueScroll = 0
 	stepBrowserQueueDragInput(g, dy, x, yRow2, true)
 	yBelow := ResultListBounds.Max.Y + dy + 2
-	for i := 0; i < plDragFastScrollTicks; i++ {
+	for i := 0; i < listDragFastScrollTicks; i++ {
 		stepBrowserQueueDragInput(g, dy, x, yBelow, true)
 	}
-	if g.queueScroll != 1 || g.queueDragTarget != 7 {
-		t.Fatalf("after bottom auto-scroll: queueScroll=%d target=%d, want 1, 7", g.queueScroll, g.queueDragTarget)
+	if g.queueScroll != 1 || g.queueDrag.target != 7 {
+		t.Fatalf("after bottom auto-scroll: queueScroll=%d target=%d, want 1, 7", g.queueScroll, g.queueDrag.target)
 	}
 	stepBrowserQueueDragInput(g, dy, x, yBelow, false)
 

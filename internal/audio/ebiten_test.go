@@ -683,3 +683,35 @@ func TestEbitenSinkCancelUnblocksStalledReader(t *testing.T) {
 		t.Fatalf("events = %v, want source.close before player.stop-reading", events)
 	}
 }
+
+func TestEbitenSinkCloseResetsVisRingAndSavesPosition(t *testing.T) {
+	player := newFakePlayer(&recorder{})
+	player.position = 9 * time.Second
+	src := newSinkSource()
+	sink := newEbitenSink(factoryFor(player))
+	sink.SetBalance(-0.5)
+	sink.SetEQ(EQSettings{Enabled: true, PreampDB: 99})
+	if eq := sink.EQ(); eq.PreampDB != EQMaxGainDB {
+		t.Fatalf("clamped EQ PreampDB = %v, want %v", eq.PreampDB, EQMaxGainDB)
+	}
+	if got := sink.Balance(); got != -0.5 {
+		t.Fatalf("Balance = %v, want -0.5", got)
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- sink.Play(context.Background(), src) }()
+	waitPlayerStart(t, player)
+
+	sink.visRing.Push([]float32{0.5, -0.5})
+	sink.Close()
+	if err := waitPlayback(t, errCh); err != nil {
+		t.Fatalf("Play = %v, want nil", err)
+	}
+	if got := sink.Position(); got != 9*time.Second {
+		t.Fatalf("Position after Close = %v, want 9s", got)
+	}
+	dst := make([]float32, 4)
+	if n, _ := sink.ReadVisSamplesWithSeq(dst); n != 0 {
+		t.Fatalf("ReadVisSamplesWithSeq after Close = %d, want 0 (visRing must be reset)", n)
+	}
+}

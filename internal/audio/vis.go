@@ -45,8 +45,8 @@ func (r *VisRing) Reset() {
 	clear(r.buf)
 	r.write = 0
 	r.count = 0
-	r.mu.Unlock()
 	r.seq.Add(1)
+	r.mu.Unlock()
 }
 
 // Push appends mono samples into the ring buffer.
@@ -61,8 +61,8 @@ func (r *VisRing) Push(samples []float32) {
 		copy(r.buf, samples)
 		r.write = 0
 		r.count = capN
-		r.mu.Unlock()
 		r.seq.Add(1)
+		r.mu.Unlock()
 		return
 	}
 	first := capN - r.write
@@ -80,23 +80,28 @@ func (r *VisRing) Push(samples []float32) {
 	if r.count > capN {
 		r.count = capN
 	}
-	r.mu.Unlock()
 	r.seq.Add(1)
+	r.mu.Unlock()
 }
 
 // Latest copies up to len(dst) most-recent samples in chronological order (oldest first).
 func (r *VisRing) Latest(dst []float32) int {
-	if len(dst) == 0 {
-		return 0
-	}
+	n, _ := r.LatestWithSeq(dst)
+	return n
+}
+
+// LatestWithSeq atomically copies the most-recent samples and returns the matching
+// ring sequence counter observed under the same lock.
+func (r *VisRing) LatestWithSeq(dst []float32) (int, uint64) {
 	r.mu.Lock()
+	seq := r.seq.Load()
 	n := r.count
 	if n > len(dst) {
 		n = len(dst)
 	}
 	if n == 0 {
 		r.mu.Unlock()
-		return 0
+		return 0, seq
 	}
 	capN := len(r.buf)
 	start := (r.write - n + capN) % capN
@@ -108,7 +113,7 @@ func (r *VisRing) Latest(dst []float32) int {
 		copy(dst[first:n], r.buf[:n-first])
 	}
 	r.mu.Unlock()
-	return n
+	return n, seq
 }
 
 // VisTapReader tees f32le stereo PCM frames read from src into a VisRing.
@@ -177,16 +182,18 @@ func frameToMono(frame []byte) float32 {
 	return s
 }
 
-var hannWindow1024 = func() [VisFFTSize]float64 {
-	var w [VisFFTSize]float64
-	for i := range w {
-		w[i] = 0.5 * (1.0 - math.Cos(2.0*math.Pi*float64(i)/float64(VisFFTSize-1)))
-	}
-	return w
-}()
+var (
+	hannWindow1024   [VisFFTSize]float64
+	fftBitRev1024    [VisFFTSize]int
+	fftTwiddleRe1024 [VisFFTSize]float64
+	fftTwiddleIm1024 [VisFFTSize]float64
+	visBarBins19     [VisBarCount][2]int
+)
 
-var fftBitRev1024 = func() [VisFFTSize]int {
-	var perm [VisFFTSize]int
+func init() {
+	for i := range hannWindow1024 {
+		hannWindow1024[i] = 0.5 * (1.0 - math.Cos(2.0*math.Pi*float64(i)/float64(VisFFTSize-1)))
+	}
 	j := 0
 	for i := 1; i < VisFFTSize; i++ {
 		bit := VisFFTSize >> 1
@@ -195,18 +202,8 @@ var fftBitRev1024 = func() [VisFFTSize]int {
 			bit >>= 1
 		}
 		j ^= bit
-		perm[i] = j
+		fftBitRev1024[i] = j
 	}
-	return perm
-}()
-
-var (
-	fftTwiddleRe1024 [VisFFTSize]float64
-	fftTwiddleIm1024 [VisFFTSize]float64
-	visBarBins19     [VisBarCount][2]int
-)
-
-func init() {
 	for size := 2; size <= VisFFTSize; size <<= 1 {
 		half := size >> 1
 		angleStep := -2.0 * math.Pi / float64(size)
@@ -266,7 +263,7 @@ func ComputeSpectrum(samples []float32, bars []float64) {
 		re[offset+i] = float64(s) * hannWindow1024[offset+i]
 	}
 
-	fftRadix2(re[:], im[:])
+	fftRadix2Real1024(&re, &im)
 
 	numBars := len(bars)
 	usePrecomputed := numBars == VisBarCount
@@ -306,60 +303,20 @@ func ComputeSpectrum(samples []float32, bars []float64) {
 	}
 }
 
-func fftRadix2(re, im []float64) {
-	n := len(re)
-	if n == VisFFTSize {
-		for i := 1; i < VisFFTSize; i++ {
-			j := fftBitRev1024[i]
-			if i < j {
-				re[i], re[j] = re[j], re[i]
-				im[i], im[j] = im[j], im[i]
-			}
-		}
-		for size := 2; size <= VisFFTSize; size <<= 1 {
-			half := size >> 1
-			for start := 0; start < VisFFTSize; start += size {
-				for k := 0; k < half; k++ {
-					wRe := fftTwiddleRe1024[half+k]
-					wIm := fftTwiddleIm1024[half+k]
-					even := start + k
-					odd := even + half
-					tRe := wRe*re[odd] - wIm*im[odd]
-					tIm := wRe*im[odd] + wIm*re[odd]
-					re[odd] = re[even] - tRe
-					im[odd] = im[even] - tIm
-					re[even] += tRe
-					im[even] += tIm
-				}
-			}
-		}
-		return
-	}
-
-	// Bit-reversal permutation for generic lengths.
-	j := 0
-	for i := 1; i < n; i++ {
-		bit := n >> 1
-		for j&bit != 0 {
-			j ^= bit
-			bit >>= 1
-		}
-		j ^= bit
+func fftRadix2Real1024(re, im *[VisFFTSize]float64) {
+	// im is zero-initialized on entry, so only re needs bit-reversal permutation.
+	for i := 1; i < VisFFTSize; i++ {
+		j := fftBitRev1024[i]
 		if i < j {
 			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
 		}
 	}
-
-	// Butterfly stages.
-	for size := 2; size <= n; size <<= 1 {
+	for size := 2; size <= VisFFTSize; size <<= 1 {
 		half := size >> 1
-		angle := -2.0 * math.Pi / float64(size)
-		wStepRe := math.Cos(angle)
-		wStepIm := math.Sin(angle)
-		for start := 0; start < n; start += size {
-			wRe, wIm := 1.0, 0.0
+		for start := 0; start < VisFFTSize; start += size {
 			for k := 0; k < half; k++ {
+				wRe := fftTwiddleRe1024[half+k]
+				wIm := fftTwiddleIm1024[half+k]
 				even := start + k
 				odd := even + half
 				tRe := wRe*re[odd] - wIm*im[odd]
@@ -368,7 +325,6 @@ func fftRadix2(re, im []float64) {
 				im[odd] = im[even] - tIm
 				re[even] += tRe
 				im[even] += tIm
-				wRe, wIm = wRe*wStepRe-wIm*wStepIm, wRe*wStepIm+wIm*wStepRe
 			}
 		}
 	}

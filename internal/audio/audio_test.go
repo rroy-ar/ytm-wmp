@@ -115,6 +115,18 @@ func TestRedactStreamURL(t *testing.T) {
 	if got := redactStreamURL("plain error", ""); got != "plain error" {
 		t.Fatalf("redactStreamURL with empty URL = %q, want unchanged", got)
 	}
+
+	redirected := "https://rr3---sn-abc.googlevideo.com/videoplayback?expire=999&ip=1.2.3.4&sig=supersecret&n=xyz failed"
+	got = redactStreamURL(redirected, "https://other.example/stream")
+	if strings.Contains(got, "googlevideo.com") || strings.Contains(got, "supersecret") {
+		t.Fatalf("redirected googlevideo URL leaked: %q", got)
+	}
+
+	queryLeak := "request failed: https://proxy.example/dl?foo=1&signature=secret123&expire=888"
+	got = redactStreamURL(queryLeak, "")
+	if strings.Contains(got, "secret123") || strings.Contains(got, "888") {
+		t.Fatalf("query params leaked: %q", got)
+	}
 }
 
 func TestEndError(t *testing.T) {

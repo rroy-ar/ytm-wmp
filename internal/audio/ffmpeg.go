@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -32,6 +34,33 @@ const (
 type Opener struct {
 	FFmpeg      string
 	StderrLimit int // bytes kept from the tail of stderr; 0 means 8 KiB
+}
+
+// DynamicOpener wraps Opener with a mutable ffmpeg path safe for concurrent
+// Open calls from the playback actor and Settings updates from the UI.
+type DynamicOpener struct {
+	mu     sync.RWMutex
+	opener Opener
+}
+
+// NewDynamicOpener returns a DynamicOpener configured with ffmpegPath.
+func NewDynamicOpener(ffmpegPath string) *DynamicOpener {
+	return &DynamicOpener{opener: Opener{FFmpeg: ffmpegPath}}
+}
+
+// SetFFmpeg updates the ffmpeg binary path used for subsequent Open calls.
+func (d *DynamicOpener) SetFFmpeg(path string) {
+	d.mu.Lock()
+	d.opener.FFmpeg = path
+	d.mu.Unlock()
+}
+
+// Open starts an ffmpeg source using the currently configured binary path.
+func (d *DynamicOpener) Open(ctx context.Context, streamURL string, offset time.Duration) (Source, error) {
+	d.mu.RLock()
+	opener := d.opener
+	d.mu.RUnlock()
+	return opener.Open(ctx, streamURL, offset)
 }
 
 // Open starts an ffmpeg source using the ffmpeg found on PATH.
@@ -150,7 +179,15 @@ func (s *ffmpegSource) Read(p []byte) (int, error) {
 	if err != nil {
 		if errors.Is(err, io.EOF) {
 			s.eof.Store(true)
+		} else if !errors.Is(err, os.ErrClosed) {
+			s.errMu.Lock()
+			if s.readErr == nil {
+				s.readErr = err
+			}
+			s.errMu.Unlock()
 		}
+		// Close done only after storing readErr so EndError/Err callers waking
+		// on <-Done() always observe the non-EOF read error.
 		s.doneOnce.Do(func() { close(s.done) })
 
 		// A closed pipe is how teardown unblocks a reader. It is not a
@@ -158,13 +195,6 @@ func (s *ffmpegSource) Read(p []byte) (int, error) {
 		// surface as a fatal audio context error from RunGame.
 		if errors.Is(err, os.ErrClosed) {
 			return n, io.EOF
-		}
-		if !errors.Is(err, io.EOF) {
-			s.errMu.Lock()
-			if s.readErr == nil {
-				s.readErr = err
-			}
-			s.errMu.Unlock()
 		}
 	}
 	return n, err
@@ -239,11 +269,17 @@ func (s *ffmpegSource) stderrText() string {
 	return redactStreamURL(s.stderr.String(), s.streamURL)
 }
 
+var (
+	googleVideoURLRe = regexp.MustCompile(`https?://[^\s'"]*googlevideo\.com[^\s'"]*`)
+	signedParamRe    = regexp.MustCompile(`(?i)([?&](?:sig|signature|lsig|expire|ip|n)=)[^&\s'"]+`)
+)
+
 func redactStreamURL(stderr, streamURL string) string {
-	if streamURL == "" {
-		return stderr
+	if streamURL != "" {
+		stderr = strings.ReplaceAll(stderr, streamURL, "<stream-url>")
 	}
-	return strings.ReplaceAll(stderr, streamURL, "<stream-url>")
+	stderr = googleVideoURLRe.ReplaceAllString(stderr, "<stream-url>")
+	return signedParamRe.ReplaceAllString(stderr, "${1}<redacted>")
 }
 
 // ProcessError is a non-zero ffmpeg exit with the captured stderr tail.
@@ -304,5 +340,9 @@ func tail(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return "..." + s[len(s)-n:]
+	start := len(s) - n
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	return "..." + s[start:]
 }

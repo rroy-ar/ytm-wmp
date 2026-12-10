@@ -310,13 +310,13 @@ func TestControllerDropsStaleGenerationResults(t *testing.T) {
 	resolver := newFakeResolver()
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
-	resolver.onResolve = func(rCtx context.Context, target string) (audio.StreamInfo, error) {
+	resolver.onResolve = func(rCtx context.Context, target string) (model.StreamInfo, error) {
 		if target == "track-00" {
 			close(slowStarted)
 			<-releaseSlow
-			return audio.StreamInfo{}, errors.New("stale failure")
+			return model.StreamInfo{}, errors.New("stale failure")
 		}
-		return audio.StreamInfo{URL: "https://stream.example/" + target}, nil
+		return model.StreamInfo{URL: "https://stream.example/" + target}, nil
 	}
 
 	opener := newFakeOpener()
@@ -742,19 +742,19 @@ type fakeResolver struct {
 	counts    map[string]int
 	forgets   int
 	gate      chan struct{}
-	onResolve func(ctx context.Context, target string) (audio.StreamInfo, error)
+	onResolve func(ctx context.Context, target string) (model.StreamInfo, error)
 }
 
 func newFakeResolver() *fakeResolver {
 	return &fakeResolver{counts: make(map[string]int)}
 }
 
-func (r *fakeResolver) Resolve(ctx context.Context, target string) (audio.StreamInfo, error) {
+func (r *fakeResolver) Resolve(ctx context.Context, target string) (model.StreamInfo, error) {
 	if r.gate != nil {
 		select {
 		case <-r.gate:
 		case <-ctx.Done():
-			return audio.StreamInfo{}, ctx.Err()
+			return model.StreamInfo{}, ctx.Err()
 		}
 	}
 	r.mu.Lock()
@@ -766,9 +766,9 @@ func (r *fakeResolver) Resolve(ctx context.Context, target string) (audio.Stream
 		return fn(ctx, target)
 	}
 	if err := ctx.Err(); err != nil {
-		return audio.StreamInfo{}, err
+		return model.StreamInfo{}, err
 	}
-	return audio.StreamInfo{URL: fmt.Sprintf("https://stream.example/%s", target)}, nil
+	return model.StreamInfo{URL: fmt.Sprintf("https://stream.example/%s", target)}, nil
 }
 
 func (r *fakeResolver) Forget(string) {

@@ -294,6 +294,86 @@ func TestEQReaderActiveCompactionMatchesFullBands(t *testing.T) {
 	}
 }
 
+func TestEQReaderStereoBalance(t *testing.T) {
+	in := makeSinePCM(440, 128, 0.5)
+
+	// Hard left (-1): right channel should be silent, left unchanged.
+	rLeft := NewEQReader(bytes.NewReader(in), EQSettings{Enabled: false})
+	rLeft.SetBalance(-1.0)
+	outLeft, err := io.ReadAll(rLeft)
+	if err != nil {
+		t.Fatalf("ReadAll left: %v", err)
+	}
+	for off := 0; off < len(outLeft); off += FrameSize {
+		l := math.Float32frombits(binary.LittleEndian.Uint32(outLeft[off : off+4]))
+		rv := math.Float32frombits(binary.LittleEndian.Uint32(outLeft[off+4 : off+8]))
+		origL := math.Float32frombits(binary.LittleEndian.Uint32(in[off : off+4]))
+		if math.Abs(float64(l-origL)) > 1e-6 {
+			t.Fatalf("hard left modified L: got %v want %v", l, origL)
+		}
+		if math.Abs(float64(rv)) > 1e-6 {
+			t.Fatalf("hard left non-zero R: got %v", rv)
+		}
+	}
+
+	// Hard right (+1): left channel should be silent, right unchanged.
+	rRight := NewEQReader(bytes.NewReader(in), EQSettings{Enabled: false})
+	rRight.SetBalance(1.0)
+	outRight, err := io.ReadAll(rRight)
+	if err != nil {
+		t.Fatalf("ReadAll right: %v", err)
+	}
+	for off := 0; off < len(outRight); off += FrameSize {
+		l := math.Float32frombits(binary.LittleEndian.Uint32(outRight[off : off+4]))
+		rv := math.Float32frombits(binary.LittleEndian.Uint32(outRight[off+4 : off+8]))
+		origR := math.Float32frombits(binary.LittleEndian.Uint32(in[off+4 : off+8]))
+		if math.Abs(float64(l)) > 1e-6 {
+			t.Fatalf("hard right non-zero L: got %v", l)
+		}
+		if math.Abs(float64(rv-origR)) > 1e-6 {
+			t.Fatalf("hard right modified R: got %v want %v", rv, origR)
+		}
+	}
+}
+
+type zeroThenEOFReader struct {
+	reads int
+}
+
+func (z *zeroThenEOFReader) Read([]byte) (int, error) {
+	z.reads++
+	return 0, nil
+}
+
+func TestEQReaderPartialFramePreservesErrAndStopsZeroLoop(t *testing.T) {
+	in := makeSinePCM(440, 1, 0.5)
+	r := NewEQReader(bytes.NewReader(in), EQSettings{Enabled: true, PreampDB: 3})
+	buf := make([]byte, 3)
+	var got []byte
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			got = append(got, buf[:n]...)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("Read err = %v, want nil/EOF", err)
+		}
+	}
+	if len(got) != FrameSize {
+		t.Fatalf("got %d bytes, want %d", len(got), FrameSize)
+	}
+
+	// (0, nil) spinning reader must terminate with io.ErrNoProgress.
+	zr := NewEQReader(&zeroThenEOFReader{}, EQSettings{Enabled: true, PreampDB: 3})
+	_, err := zr.Read(make([]byte, 3))
+	if err != io.ErrNoProgress {
+		t.Fatalf("zero-read err = %v, want io.ErrNoProgress", err)
+	}
+}
+
 func BenchmarkEQReaderProcess(b *testing.B) {
 	buf := makeSinePCM(1000, 1024, 0.3)
 	s := EQSettings{

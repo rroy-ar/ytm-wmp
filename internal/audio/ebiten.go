@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"sync"
 	"time"
 
@@ -47,9 +46,9 @@ type EbitenSink struct {
 	src          Source
 	eqReader     *EQReader
 	eqSettings   EQSettings
+	balance      float64
 	visRing      *VisRing
 	pausePending bool
-	volumeSet    bool
 	volume       float64
 	bufferSize   time.Duration
 	lastPos      time.Duration
@@ -62,19 +61,17 @@ type EbitenSink struct {
 // the first Update tick.
 func NewEbitenSink() *EbitenSink {
 	return &EbitenSink{
-		volumeSet: true,
-		volume:    1,
-		visRing:   NewVisRing(VisRingCapacity),
+		volume:  1,
+		visRing: NewVisRing(VisRingCapacity),
 	}
 }
 
 // newEbitenSink injects a player factory for tests.
 func newEbitenSink(factory playerFactory) *EbitenSink {
 	s := &EbitenSink{
-		factory:   factory,
-		volumeSet: true,
-		volume:    1,
-		visRing:   NewVisRing(VisRingCapacity),
+		factory: factory,
+		volume:  1,
+		visRing: NewVisRing(VisRingCapacity),
 	}
 	if factory != nil {
 		// Mark initialization done so tests that call Play directly do not
@@ -127,18 +124,18 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 	startPaused := s.pausePending
 	s.pausePending = false
 	eqSettings := s.eqSettings
+	balance := s.balance
 	vis := s.visRing
-	if vis == nil {
-		vis = NewVisRing(VisRingCapacity)
-		s.visRing = vis
-	}
 	s.mu.Unlock()
 	if factory == nil {
 		return errors.New("audio context is not initialized")
 	}
 
-	vis.Reset()
+	if vis != nil {
+		vis.Reset()
+	}
 	eqReader := NewEQReader(src, eqSettings)
+	eqReader.SetBalance(balance)
 	tap := NewVisTapReader(eqReader, vis)
 
 	player, err := factory(tap)
@@ -150,14 +147,20 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 	// after a click cannot race past the pending Play call. A pause requested
 	// while yt-dlp was resolving is applied here instead of being lost.
 	s.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		_ = src.Close()
+		player.PauseAndStopReading()
+		if vis != nil {
+			vis.Reset()
+		}
+		return err
+	}
 	s.player = player
 	s.src = src
 	s.eqReader = eqReader
 	s.lastPos = 0
-	vol := 1.0
-	if s.volumeSet {
-		vol = s.volume
-	}
+	vol := ClampVolume(s.volume)
 	if s.bufferSize > 0 {
 		if bs, ok := player.(pcmBufferSizer); ok {
 			bs.SetBufferSize(s.bufferSize)
@@ -176,11 +179,11 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 	select {
 	case <-ctx.Done():
 		slog.Debug("audio sink canceled", "err", ctx.Err(), "frames", src.Frames())
-		s.teardown(player, src)
+		s.teardown(player, src, false)
 		return ctx.Err()
 	case <-src.Done():
 		slog.Debug("audio source done", "err", src.Err(), "frames", src.Frames())
-		s.teardown(player, src)
+		s.teardown(player, src, false)
 		return nil
 	}
 }
@@ -197,9 +200,8 @@ func (s *EbitenSink) Begin() {
 // SetVolume clamps volume to [0, 1] and applies it to the active player as well
 // as future players created by Play.
 func (s *EbitenSink) SetVolume(volume float64) {
-	volume = clampVolume(volume)
+	volume = ClampVolume(volume)
 	s.mu.Lock()
-	s.volumeSet = true
 	s.volume = volume
 	player := s.player
 	s.mu.Unlock()
@@ -213,9 +215,6 @@ func (s *EbitenSink) SetVolume(volume float64) {
 func (s *EbitenSink) Volume() float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.volumeSet {
-		return 1
-	}
 	return s.volume
 }
 
@@ -283,6 +282,7 @@ func (s *EbitenSink) Resume() {
 
 // SetEQ updates the equalizer settings for the active stream and future streams.
 func (s *EbitenSink) SetEQ(settings EQSettings) {
+	settings = ClampEQSettings(settings)
 	s.mu.Lock()
 	s.eqSettings = settings
 	eq := s.eqReader
@@ -300,26 +300,50 @@ func (s *EbitenSink) EQ() EQSettings {
 	return s.eqSettings
 }
 
+// SetBalance clamps balance to [-1, 1] (0 = center) and applies it to the
+// active stream and future streams.
+func (s *EbitenSink) SetBalance(balance float64) {
+	balance = ClampBalance(balance)
+	s.mu.Lock()
+	s.balance = balance
+	eq := s.eqReader
+	s.mu.Unlock()
+
+	if eq != nil {
+		eq.SetBalance(balance)
+	}
+}
+
+// Balance returns the current stereo balance in [-1, 1].
+func (s *EbitenSink) Balance() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.balance
+}
+
 // ReadVisSamples copies up to len(dst) recent mono PCM samples for visualization.
 func (s *EbitenSink) ReadVisSamples(dst []float32) int {
-	s.mu.Lock()
-	vis := s.visRing
-	s.mu.Unlock()
-	if vis == nil {
+	if s.visRing == nil {
 		return 0
 	}
-	return vis.Latest(dst)
+	return s.visRing.Latest(dst)
+}
+
+// ReadVisSamplesWithSeq atomically copies recent samples and returns the matching
+// visualizer sequence counter.
+func (s *EbitenSink) ReadVisSamplesWithSeq(dst []float32) (int, uint64) {
+	if s.visRing == nil {
+		return 0, 0
+	}
+	return s.visRing.LatestWithSeq(dst)
 }
 
 // VisSeq returns the monotonic visualizer ring sequence counter, or 0 if unset.
 func (s *EbitenSink) VisSeq() uint64 {
-	s.mu.Lock()
-	vis := s.visRing
-	s.mu.Unlock()
-	if vis == nil {
+	if s.visRing == nil {
 		return 0
 	}
-	return vis.Seq()
+	return s.visRing.Seq()
 }
 
 // Close stops the current player and releases ffmpeg. It is safe to call more
@@ -335,13 +359,13 @@ func (s *EbitenSink) Close() {
 	s.mu.Unlock()
 
 	if player != nil {
-		s.teardown(player, src)
+		s.teardown(player, src, true)
 	} else if vis != nil {
 		vis.Reset()
 	}
 }
 
-func (s *EbitenSink) teardown(player pcmPlayer, src Source) {
+func (s *EbitenSink) teardown(player pcmPlayer, src Source, forceReset bool) {
 	s.teardownMu.Lock()
 	defer s.teardownMu.Unlock()
 
@@ -352,7 +376,7 @@ func (s *EbitenSink) teardown(player pcmPlayer, src Source) {
 	player.PauseAndStopReading()
 
 	s.mu.Lock()
-	if s.player == player {
+	if s.player == player || (forceReset && s.player == nil) {
 		s.lastPos = pos
 		s.player = nil
 		s.src = nil
@@ -363,14 +387,4 @@ func (s *EbitenSink) teardown(player pcmPlayer, src Source) {
 		}
 	}
 	s.mu.Unlock()
-}
-
-func clampVolume(v float64) float64 {
-	if math.IsNaN(v) || v < 0 {
-		return 0
-	}
-	if v > 1 {
-		return 1
-	}
-	return v
 }

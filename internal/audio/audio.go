@@ -7,11 +7,9 @@
 package audio
 
 import (
-	"context"
 	"errors"
 	"fmt"
-
-	"github.com/rroy-ar/ytm-wmp/internal/model"
+	"math"
 )
 
 // Output format produced by ffmpeg. Ebitengine's NewPlayerF32 consumes raw
@@ -24,13 +22,29 @@ const (
 	FrameSize      = Channels * BytesPerSample
 )
 
-// StreamInfo is a resolved, directly playable stream URL.
-type StreamInfo = model.StreamInfo
+// ClampVolume clamps a normalized volume factor to [0, 1] (NaN maps to 0).
+func ClampVolume(v float64) float64 {
+	if math.IsNaN(v) || v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
 
-// Resolver turns a catalog target (video ID, watch URL, or search query) into
-// a stream URL. It is implemented by internal/ytdlp.
-type Resolver interface {
-	Resolve(ctx context.Context, target string) (StreamInfo, error)
+// ClampBalance clamps a stereo balance value to [-1, 1] (NaN maps to 0, center).
+func ClampBalance(b float64) float64 {
+	if math.IsNaN(b) {
+		return 0
+	}
+	if b < -1 {
+		return -1
+	}
+	if b > 1 {
+		return 1
+	}
+	return b
 }
 
 // Source is one live ffmpeg process and its stdout pipe.

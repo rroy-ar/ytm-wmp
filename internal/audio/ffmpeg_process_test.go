@@ -99,6 +99,30 @@ func TestSourceReadReturnsEOFOnClose(t *testing.T) {
 	}
 }
 
+type errReader struct {
+	err error
+}
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+func (e errReader) Close() error             { return nil }
+
+func TestFFmpegSourceRecordsErrBeforeClosingDone(t *testing.T) {
+	wantErr := errors.New("read boom")
+	for i := 0; i < 200; i++ {
+		src := &ffmpegSource{
+			stdout: errReader{err: wantErr},
+			done:   make(chan struct{}),
+		}
+		go func() {
+			_, _ = src.Read(make([]byte, FrameSize))
+		}()
+		<-src.Done()
+		if got := src.Err(); !errors.Is(got, wantErr) {
+			t.Fatalf("iteration %d: src.Err() = %v after <-Done(), want %v", i, got, wantErr)
+		}
+	}
+}
+
 func openScript(t *testing.T, body string) Source {
 	t.Helper()
 	if runtime.GOOS == "windows" {

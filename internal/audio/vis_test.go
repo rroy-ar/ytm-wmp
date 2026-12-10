@@ -169,6 +169,10 @@ func TestVisRingSeqAndLargePush(t *testing.T) {
 	if r.Seq() <= s3 {
 		t.Fatalf("Reset did not bump Seq")
 	}
+	n, seq := r.LatestWithSeq(got)
+	if n != 0 || seq != r.Seq() {
+		t.Fatalf("LatestWithSeq after Reset = (%d, %d), want (0, %d)", n, seq, r.Seq())
+	}
 }
 
 func BenchmarkComputeSpectrum(b *testing.B) {

@@ -19,17 +19,22 @@ import (
 
 // View is a GPU-backed view of one skin.
 type View struct {
-	sheets        map[string]*ebiten.Image
-	sprites       map[string]*ebiten.Image
-	placeholders  map[string]*ebiten.Image
-	missing       map[string]bool
-	volFrames     [28]*ebiten.Image
-	balFrames     [28]*ebiten.Image
-	eqFrames      [28]*ebiten.Image
-	eqGraphColors [19]color.RGBA
-	hasNumbersEx  bool
-	playlistStyle skin.PlaylistStyle
-	visColors     [24]color.RGBA
+	sheets             map[string]*ebiten.Image
+	sprites            map[string]*ebiten.Image
+	placeholders       map[string]*ebiten.Image
+	sizedPlaceholders  map[image.Point]*ebiten.Image
+	unknownPlaceholder *ebiten.Image
+	volFallback        *ebiten.Image
+	balFallback        *ebiten.Image
+	eqFallback         *ebiten.Image
+	missing            map[string]bool
+	volFrames          [28]*ebiten.Image
+	balFrames          [28]*ebiten.Image
+	eqFrames           [28]*ebiten.Image
+	eqGraphColors      [19]color.RGBA
+	hasNumbersEx       bool
+	playlistStyle      skin.PlaylistStyle
+	visColors          [24]color.RGBA
 }
 
 // New uploads all decoded sheets and caches all known sprite rectangles.
@@ -37,13 +42,18 @@ type View struct {
 // Update tick), never from main before RunGame.
 func New(s *skin.Skin) *View {
 	v := &View{
-		sheets:        make(map[string]*ebiten.Image),
-		sprites:       make(map[string]*ebiten.Image),
-		placeholders:  make(map[string]*ebiten.Image),
-		missing:       make(map[string]bool),
-		playlistStyle: s.PlaylistStyle(),
-		visColors:     s.VisColors(),
+		sheets:            make(map[string]*ebiten.Image),
+		sprites:           make(map[string]*ebiten.Image),
+		placeholders:      make(map[string]*ebiten.Image),
+		sizedPlaceholders: make(map[image.Point]*ebiten.Image),
+		missing:           make(map[string]bool),
+		playlistStyle:     s.PlaylistStyle(),
+		visColors:         s.VisColors(),
 	}
+	v.unknownPlaceholder = v.placeholderForSize(image.Pt(16, 16))
+	v.volFallback = v.placeholderForSize(image.Pt(68, 13))
+	v.balFallback = v.placeholderForSize(image.Pt(38, 13))
+	v.eqFallback = v.placeholderForSize(image.Pt(14, 63))
 
 	for _, name := range s.SheetNames() {
 		img, ok := s.Sheet(name)
@@ -165,7 +175,7 @@ func (v *View) cacheEQGraphColors(s *skin.Skin) {
 }
 
 // Sprite returns the cached texture for name. Unknown or missing sprites get a
-// magenta placeholder of the expected size.
+// pre-allocated magenta placeholder without allocating GPU images during Draw.
 func (v *View) Sprite(name string) *ebiten.Image {
 	if img, ok := v.sprites[name]; ok {
 		return img
@@ -173,7 +183,6 @@ func (v *View) Sprite(name string) *ebiten.Image {
 	if img, ok := v.placeholders[name]; ok {
 		return img
 	}
-
 	return v.markMissing(name)
 }
 
@@ -203,48 +212,36 @@ func (v *View) HasNumbersEx() bool { return v.hasNumbersEx }
 
 // VolumeFrame returns the 68x13 background frame for volume in [0, 1].
 func (v *View) VolumeFrame(volume float64) *ebiten.Image {
-	rect := skin.VolumeFrameRect(volume)
-	idx := rect.Min.Y / 15
-	if idx < 0 {
-		idx = 0
-	} else if idx >= len(v.volFrames) {
-		idx = len(v.volFrames) - 1
-	}
+	idx := skin.VolumeFrameIndex(volume)
 	for j := idx; j >= 0; j-- {
 		if v.volFrames[j] != nil {
 			return v.volFrames[j]
 		}
 	}
-	return v.sizedPlaceholder("VOLUME_FRAME", 68, 13)
+	v.missing["VOLUME_FRAME"] = true
+	return v.volFallback
 }
 
 // BalanceFrame returns the 38x13 background frame for balance in [-1, 1].
 func (v *View) BalanceFrame(balance float64) *ebiten.Image {
-	rect := skin.BalanceFrameRect(balance)
-	idx := rect.Min.Y / 15
-	if idx < 0 {
-		idx = 0
-	} else if idx >= len(v.balFrames) {
-		idx = len(v.balFrames) - 1
-	}
+	idx := skin.BalanceFrameIndex(balance)
 	for j := idx; j >= 0; j-- {
 		if v.balFrames[j] != nil {
 			return v.balFrames[j]
 		}
 	}
-	return v.sizedPlaceholder("BALANCE_FRAME", 38, 13)
+	v.missing["BALANCE_FRAME"] = true
+	return v.balFallback
 }
 
 // EQFrame returns the 14x63 background frame for an EQ slider in [0, 100].
 func (v *View) EQFrame(value float64) *ebiten.Image {
-	rect := skin.EQSliderFrameRect(value)
-	col := (rect.Min.X - 13) / 15
-	row := (rect.Min.Y - 164) / 65
-	idx := row*14 + col
+	idx := skin.EQSliderFrameIndex(value)
 	if idx >= 0 && idx < len(v.eqFrames) && v.eqFrames[idx] != nil {
 		return v.eqFrames[idx]
 	}
-	return v.sizedPlaceholder("EQ_SLIDER_FRAME", 14, 63)
+	v.missing["EQ_SLIDER_FRAME"] = true
+	return v.eqFallback
 }
 
 // EQGraphColor returns the graph spline color for row 0..18.
@@ -263,8 +260,7 @@ func (v *View) PlaylistStyle() skin.PlaylistStyle { return v.playlistStyle }
 // VisColors returns the parsed 24-entry viscolor.txt palette.
 func (v *View) VisColors() [24]color.RGBA { return v.visColors }
 
-// MissingNames returns the sorted list of missing sprite names (excluding individual
-// font glyph entries when text.bmp is absent, summarizing text.bmp once).
+// MissingNames returns the sorted list of missing sprite and frame names.
 func (v *View) MissingNames() []string {
 	var out []string
 	for name := range v.missing {
@@ -275,30 +271,33 @@ func (v *View) MissingNames() []string {
 }
 
 func (v *View) markMissing(name string) *ebiten.Image {
-	width, height := placeholderSize(name)
-	return v.sizedPlaceholder(name, width, height)
-}
-
-func (v *View) sizedPlaceholder(name string, width, height int) *ebiten.Image {
 	if img, ok := v.placeholders[name]; ok {
 		return img
 	}
-	img := ebiten.NewImage(width, height)
-	img.Fill(color.RGBA{R: 0xff, G: 0x00, B: 0xff, A: 0xff})
+	img := v.unknownPlaceholder
+	if def, ok := skin.Definition(name); ok {
+		img = v.placeholderForSize(def.Src.Size())
+	}
 	v.placeholders[name] = img
 	v.missing[name] = true
 	return img
 }
 
+func (v *View) placeholderForSize(size image.Point) *ebiten.Image {
+	if size.X <= 0 || size.Y <= 0 {
+		size = image.Pt(16, 16)
+	}
+	if img, ok := v.sizedPlaceholders[size]; ok {
+		return img
+	}
+	img := ebiten.NewImage(size.X, size.Y)
+	img.Fill(color.RGBA{R: 0xff, G: 0x00, B: 0xff, A: 0xff})
+	v.sizedPlaceholders[size] = img
+	return img
+}
+
 // Missing reports whether name had no usable sheet rectangle.
 func (v *View) Missing(name string) bool { return v.missing[name] }
-
-func placeholderSize(name string) (width, height int) {
-	if def, ok := skin.Definition(name); ok {
-		return def.Src.Dx(), def.Src.Dy()
-	}
-	return 16, 16
-}
 
 // SheetSize exposes the uploaded sheet dimensions for debug overlays.
 func (v *View) SheetSize(name string) (image.Point, bool) {
@@ -321,12 +320,17 @@ func (v *View) Deallocate() {
 		delete(v.sheets, k)
 	}
 	clear(v.sprites)
-	for k, img := range v.placeholders {
+	clear(v.placeholders)
+	for size, img := range v.sizedPlaceholders {
 		if img != nil {
 			img.Deallocate()
 		}
-		delete(v.placeholders, k)
+		delete(v.sizedPlaceholders, size)
 	}
+	v.unknownPlaceholder = nil
+	v.volFallback = nil
+	v.balFallback = nil
+	v.eqFallback = nil
 	clear(v.missing)
 	v.volFrames = [28]*ebiten.Image{}
 	v.balFrames = [28]*ebiten.Image{}

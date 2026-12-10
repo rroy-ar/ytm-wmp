@@ -1,10 +1,10 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,6 +104,7 @@ func pickSkinFile(parent context.Context, startDir string) (string, error) {
 	}
 
 	cands := skinPickerCandidates(runtime.GOOS, os.Getenv("XDG_CURRENT_DESKTOP"), startDir)
+	var firstErr error
 	for _, cand := range cands {
 		bin, err := exec.LookPath(cand[0])
 		if err != nil {
@@ -117,47 +118,57 @@ func pickSkinFile(parent context.Context, startDir string) (string, error) {
 			return "", nil
 		}
 		if err != nil {
-			return "", err
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		return strings.TrimRight(out, "\r\n"), nil
+	}
+	if firstErr != nil {
+		return "", firstErr
 	}
 	return "", errNoSkinPickerTool
 }
 
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if rem := b.max - b.buf.Len(); rem > 0 {
+		if len(p) > rem {
+			b.buf.Write(p[:rem])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 func runSkinPickerCommand(ctx context.Context, bin string, args []string) (path string, cancelled bool, err error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", false, err
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return "", false, err
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdoutPipe.Close()
-		_ = stderrPipe.Close()
-		return "", false, err
-	}
+	stdoutBuf := cappedBuffer{max: maxSkinPathBytes}
+	stderrBuf := cappedBuffer{max: maxPickerErrBytes}
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
 
-	rawOut, readErr := io.ReadAll(io.LimitReader(stdoutPipe, maxSkinPathBytes))
-	rawErr, _ := io.ReadAll(io.LimitReader(stderrPipe, maxPickerErrBytes))
-	_ = stdoutPipe.Close()
-	_ = stderrPipe.Close()
-	waitErr := cmd.Wait()
-
-	if readErr != nil {
-		return "", false, readErr
-	}
+	waitErr := cmd.Run()
 	if waitErr == nil {
-		return string(rawOut), false, nil
+		return stdoutBuf.buf.String(), false, nil
 	}
 
-	stderrText := strings.TrimSpace(string(rawErr))
+	stderrText := strings.TrimSpace(stderrBuf.buf.String())
 	var exitErr *exec.ExitError
 	if errors.As(waitErr, &exitErr) && exitErr.ExitCode() == 1 {
 		lower := strings.ToLower(stderrText)
-		if !strings.Contains(lower, "cannot open display") && !strings.Contains(lower, "could not connect") {
+		base := filepath.Base(bin)
+		isCancel := !strings.Contains(lower, "cannot open display") && !strings.Contains(lower, "could not connect")
+		if base == "osascript" {
+			isCancel = strings.Contains(lower, "user canceled") || strings.Contains(lower, "-128")
+		}
+		if isCancel {
 			return "", true, nil
 		}
 	}
@@ -182,11 +193,13 @@ func defaultSkinStartDir(skinPath string) string {
 			}
 		}
 	}
-	if info, err := os.Stat("skins"); err == nil && info.IsDir() {
-		if abs, err := filepath.Abs("skins"); err == nil {
-			return abs
+	for _, candidate := range []string{filepath.Join("assets", "skins"), "skins"} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			if abs, err := filepath.Abs(candidate); err == nil {
+				return abs
+			}
+			return candidate
 		}
-		return "skins"
 	}
 	return ""
 }

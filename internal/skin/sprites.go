@@ -527,48 +527,70 @@ func MinusSpriteName(extended bool) string {
 	return MinusSign
 }
 
-// VolumeFrameRect returns the 68x13 frame inside volume.bmp for volume in [0, 1].
-func VolumeFrameRect(volume float64) image.Rectangle {
+// VolumeFrameIndex returns the 0..27 frame index inside volume.bmp for volume in [0, 1].
+func VolumeFrameIndex(volume float64) int {
 	v := clamp01(volume)
 	frame := int(math.Round(v * 27))
 	if frame < 0 {
-		frame = 0
-	} else if frame > 27 {
-		frame = 27
+		return 0
 	}
-	y := frame * 15
+	if frame > 27 {
+		return 27
+	}
+	return frame
+}
+
+// VolumeFrameRect returns the 68x13 frame inside volume.bmp for volume in [0, 1].
+func VolumeFrameRect(volume float64) image.Rectangle {
+	y := VolumeFrameIndex(volume) * 15
 	return image.Rect(0, y, 68, y+13)
 }
 
-// BalanceFrameRect returns the 38x13 frame inside balance.bmp for balance in [-1, 1].
-func BalanceFrameRect(balance float64) image.Rectangle {
+// BalanceFrameIndex returns the 0..27 frame index inside balance.bmp for balance in [-1, 1].
+func BalanceFrameIndex(balance float64) int {
 	b := math.Abs(balance)
+	if math.IsNaN(b) {
+		return 0
+	}
 	if b > 1 {
 		b = 1
 	}
 	frame := int(math.Floor(b * 27))
 	if frame < 0 {
-		frame = 0
-	} else if frame > 27 {
-		frame = 27
+		return 0
 	}
-	y := frame * 15
+	if frame > 27 {
+		return 27
+	}
+	return frame
+}
+
+// BalanceFrameRect returns the 38x13 frame inside balance.bmp for balance in [-1, 1].
+func BalanceFrameRect(balance float64) image.Rectangle {
+	y := BalanceFrameIndex(balance) * 15
 	return image.Rect(9, y, 47, y+13)
 }
 
-// EQSliderFrameRect returns the 14x63 frame inside eqmain.bmp for slider value in [0, 100].
-func EQSliderFrameRect(value float64) image.Rectangle {
-	if value < 0 {
+// EQSliderFrameIndex returns the 0..27 frame index inside eqmain.bmp for slider value in [0, 100].
+func EQSliderFrameIndex(value float64) int {
+	if math.IsNaN(value) || value < 0 {
 		value = 0
 	} else if value > 100 {
 		value = 100
 	}
 	frame := int(math.Round((value / 100.0) * 27))
 	if frame < 0 {
-		frame = 0
-	} else if frame > 27 {
-		frame = 27
+		return 0
 	}
+	if frame > 27 {
+		return 27
+	}
+	return frame
+}
+
+// EQSliderFrameRect returns the 14x63 frame inside eqmain.bmp for slider value in [0, 100].
+func EQSliderFrameRect(value float64) image.Rectangle {
+	frame := EQSliderFrameIndex(value)
 	col := frame % 14
 	row := frame / 14
 	x := 13 + col*15

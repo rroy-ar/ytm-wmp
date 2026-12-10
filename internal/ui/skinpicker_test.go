@@ -148,6 +148,14 @@ func TestRunSkinPickerCommand(t *testing.T) {
 			t.Fatalf("got (cancelled=%v, err=%v), want non-nil error and cancelled=false", cancelled, err)
 		}
 	})
+
+	t.Run("large stderr does not deadlock", func(t *testing.T) {
+		t.Setenv("SKIN_PICKER_MODE", "bigstderr")
+		got, cancelled, err := runSkinPickerCommand(context.Background(), exe, []string{"-test.run=TestSkinPickerHelperProcess"})
+		if err != nil || cancelled || got != "/tmp/after-warnings.wsz\n" {
+			t.Fatalf("got (%q, %v, %v), want (/tmp/after-warnings.wsz\\n, false, nil)", got, cancelled, err)
+		}
+	})
 }
 
 func TestSkinPickerHelperProcess(t *testing.T) {
@@ -166,6 +174,11 @@ func TestSkinPickerHelperProcess(t *testing.T) {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "unexpected failure")
 		os.Exit(2)
+	case "bigstderr":
+		// Exceed typical 64 KiB pipe buffer on stderr before writing stdout.
+		fmt.Fprint(os.Stderr, strings.Repeat("W", 96*1024))
+		fmt.Println("/tmp/after-warnings.wsz")
+		os.Exit(0)
 	}
 	os.Exit(0)
 }

@@ -273,3 +273,51 @@ func TestDiskStatsPruneAndClear(t *testing.T) {
 		t.Fatalf("updated CacheDir() = %q, want %q", cache.CacheDir(), dir2)
 	}
 }
+
+func TestGetSingleflightSurvivesFirstCallerCancel(t *testing.T) {
+	payload := encodePNG(t, makeTestImage(64, 64, color.RGBA{R: 0x20, G: 0x80, B: 0xf0, A: 0xff}))
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	cache := NewCache(WithTimeout(2 * time.Second))
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	type res struct {
+		b   Bundle
+		err error
+	}
+	resA := make(chan res, 1)
+	go func() {
+		b, err := cache.Get(ctxA, "vid_sf", srv.URL+"/thumb.png")
+		resA <- res{b, err}
+	}()
+	<-started
+
+	resB := make(chan res, 1)
+	go func() {
+		b, err := cache.Get(context.Background(), "vid_sf", srv.URL+"/thumb.png")
+		resB <- res{b, err}
+	}()
+
+	// Give B a moment to join inflight, then cancel A.
+	time.Sleep(20 * time.Millisecond)
+	cancelA()
+	if gotA := <-resA; !errors.Is(gotA.err, context.Canceled) {
+		t.Fatalf("caller A err = %v, want context.Canceled", gotA.err)
+	}
+
+	close(release)
+	gotB := <-resB
+	if gotB.err != nil {
+		t.Fatalf("caller B poisoned by caller A cancel: %v", gotB.err)
+	}
+	if gotB.b.List.Bounds().Size() != image.Pt(ListSize, ListSize) {
+		t.Fatalf("caller B bundle size = %v, want %dx%d", gotB.b.List.Bounds().Size(), ListSize, ListSize)
+	}
+}

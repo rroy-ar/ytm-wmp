@@ -28,6 +28,8 @@ import (
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
+
+	"github.com/rroy-ar/ytm-wmp/internal/store"
 )
 
 const (
@@ -191,6 +193,9 @@ func (c *Cache) Get(ctx context.Context, videoID, thumbnailURL string) (Bundle, 
 	if b, ok := c.LookupMemory(id); ok {
 		return b, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return Bundle{}, err
+	}
 
 	c.mu.Lock()
 	if existing, ok := c.inflight[id]; ok {
@@ -206,19 +211,30 @@ func (c *Cache) Get(ctx context.Context, videoID, thumbnailURL string) (Bundle, 
 	c.inflight[id] = call
 	c.mu.Unlock()
 
-	bundle, err := c.loadOrFetch(ctx, id, strings.TrimSpace(thumbnailURL))
-	if err == nil {
-		c.putMemory(id, bundle)
+	// Run shared fetch detached from caller cancellation (bounded by c.timeout)
+	// so one canceled waiter never poisons concurrent waiters for the same ID.
+	fetchCtx := context.WithoutCancel(ctx)
+	thumbURL := strings.TrimSpace(thumbnailURL)
+	go func() {
+		bundle, err := c.loadOrFetch(fetchCtx, id, thumbURL)
+		if err == nil {
+			c.putMemory(id, bundle)
+		}
+
+		c.mu.Lock()
+		delete(c.inflight, id)
+		call.bundle = bundle
+		call.err = err
+		close(call.done)
+		c.mu.Unlock()
+	}()
+
+	select {
+	case <-call.done:
+		return call.bundle, call.err
+	case <-ctx.Done():
+		return Bundle{}, ctx.Err()
 	}
-
-	c.mu.Lock()
-	delete(c.inflight, id)
-	call.bundle = bundle
-	call.err = err
-	close(call.done)
-	c.mu.Unlock()
-
-	return bundle, err
 }
 
 func (c *Cache) loadOrFetch(ctx context.Context, id, thumbnailURL string) (Bundle, error) {
@@ -246,7 +262,7 @@ func (c *Cache) loadOrFetch(ctx context.Context, id, thumbnailURL string) (Bundl
 	}
 	if dir := c.CacheDir(); dir != "" {
 		if diskPath := diskPathForDir(dir, id); diskPath != "" {
-			_ = writeDiskAtomic(dir, diskPath, raw)
+			_ = store.AtomicWriteFile(diskPath, raw)
 		}
 	}
 	return b, nil
@@ -266,56 +282,24 @@ func (c *Cache) SetCacheDir(dir string) {
 	c.mu.Unlock()
 }
 
-// DiskStats returns the number of cached thumbnail files and total bytes on disk.
-func (c *Cache) DiskStats() (files int, totalBytes int64, err error) {
-	dir := c.CacheDir()
-	if dir == "" {
-		return 0, 0, nil
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return 0, 0, nil
-		}
-		return 0, 0, err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".img") {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		files++
-		totalBytes += info.Size()
-	}
-	return files, totalBytes, nil
+type diskFile struct {
+	path    string
+	size    int64
+	modTime time.Time
 }
 
-// PruneDisk evicts the oldest cached .img files until total disk usage is <= maxBytes.
-// If maxBytes <= 0, PruneDisk is a no-op.
-func (c *Cache) PruneDisk(maxBytes int64) error {
-	if maxBytes <= 0 {
-		return nil
-	}
-	dir := c.CacheDir()
+func listDiskFiles(dir string) ([]diskFile, int64, error) {
 	if dir == "" {
-		return nil
+		return nil, 0, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, 0, nil
 		}
-		return err
+		return nil, 0, err
 	}
-	type fileRec struct {
-		path    string
-		size    int64
-		modTime time.Time
-	}
-	var recs []fileRec
+	files := make([]diskFile, 0, len(entries))
 	var total int64
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".img") {
@@ -325,15 +309,32 @@ func (c *Cache) PruneDisk(maxBytes int64) error {
 		if err != nil {
 			continue
 		}
-		total += info.Size()
-		recs = append(recs, fileRec{
+		size := info.Size()
+		total += size
+		files = append(files, diskFile{
 			path:    filepath.Join(dir, entry.Name()),
-			size:    info.Size(),
+			size:    size,
 			modTime: info.ModTime(),
 		})
 	}
-	if total <= maxBytes {
+	return files, total, nil
+}
+
+// DiskStats returns the number of cached thumbnail files and total bytes on disk.
+func (c *Cache) DiskStats() (files int, totalBytes int64, err error) {
+	recs, total, err := listDiskFiles(c.CacheDir())
+	return len(recs), total, err
+}
+
+// PruneDisk evicts the oldest cached .img files until total disk usage is <= maxBytes.
+// If maxBytes <= 0, PruneDisk is a no-op.
+func (c *Cache) PruneDisk(maxBytes int64) error {
+	if maxBytes <= 0 {
 		return nil
+	}
+	recs, total, err := listDiskFiles(c.CacheDir())
+	if err != nil || total <= maxBytes {
+		return err
 	}
 	sort.Slice(recs, func(i, j int) bool {
 		return recs[i].modTime.Before(recs[j].modTime)
@@ -357,21 +358,12 @@ func (c *Cache) ClearDisk() error {
 	c.lruList = list.New()
 	c.mu.Unlock()
 
-	if dir == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
+	recs, _, err := listDiskFiles(dir)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		return err
 	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".img") {
-			continue
-		}
-		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, rec := range recs {
+		if err := os.Remove(rec.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -402,39 +394,13 @@ func (c *Cache) readDisk(path string) ([]byte, error) {
 	return raw, nil
 }
 
-func writeDiskAtomic(dir, dstPath string, data []byte) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".art-*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
 func (c *Cache) fetch(ctx context.Context, rawURL string) ([]byte, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	reqCtx := ctx
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {

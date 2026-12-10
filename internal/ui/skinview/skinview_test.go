@@ -287,3 +287,33 @@ func TestViewSliderFallbacksAndPartialSheets(t *testing.T) {
 		}
 	})
 }
+
+func TestViewDoesNotAllocateGPUImagesAfterNew(t *testing.T) {
+	dir := t.TempDir()
+	mainData, err := os.ReadFile(filepath.Join("..", "..", "..", "assets", "dev-skin", "main.bmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "MAIN.BMP"), mainData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := skin.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := New(s)
+	defer view.Deallocate()
+
+	before := len(view.sizedPlaceholders)
+	_ = view.Sprite("UNKNOWN_1")
+	_ = view.Sprite("UNKNOWN_2")
+	_ = view.VolumeFrame(0.5)
+	_ = view.BalanceFrame(0.2)
+	_ = view.EQFrame(50)
+	if after := len(view.sizedPlaceholders); after != before {
+		t.Fatalf("sizedPlaceholders grew after New(): %d -> %d", before, after)
+	}
+	if !view.Missing("VOLUME_FRAME") || !view.Missing("BALANCE_FRAME") || !view.Missing("EQ_SLIDER_FRAME") {
+		t.Fatal("expected missing frame flags to be recorded on fallback")
+	}
+}

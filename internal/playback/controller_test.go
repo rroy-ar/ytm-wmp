@@ -1333,3 +1333,132 @@ drainLoop:
 	cancel()
 	waitDone(t, ctrl)
 }
+
+func TestControllerSeekWhilePausedRemainsPaused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	resolver := newFakeResolver()
+	opener := newFakeOpener()
+	sink := newFakeSink()
+	ctrl := NewController(resolver, opener, sink)
+	go ctrl.Run(ctx)
+
+	ctrl.Send(SetQueue{
+		Tracks:   []model.Track{{ID: "t1", Title: "T1", Duration: 180 * time.Second}},
+		Index:    0,
+		AutoPlay: true,
+	})
+	waitTrackPlaying(t, ctrl, "t1")
+
+	ctrl.Send(Pause{})
+	waitState(t, ctrl, StatePaused)
+	pausesBefore := sink.pauseCount()
+
+	ctrl.Send(Seek{Position: 45 * time.Second})
+	waitCondition(t, func() bool {
+		snap := ctrl.Snapshot()
+		return snap.State == StatePaused && snap.Position == 45*time.Second
+	})
+	if sink.pauseCount() <= pausesBefore {
+		t.Fatalf("expected sink.Pause() to be called across paused seek")
+	}
+
+	cancel()
+	waitDone(t, ctrl)
+}
+
+func TestControllerRadioEmptyAfterSecondFilterDoesNotWedgeResolving(t *testing.T) {
+	// 1. End-to-end: Next() at queue end with no new radio candidates exits StateResolving.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	resolver := newFakeResolver()
+	opener := newFakeOpener()
+	sink := newFakeSink()
+	radio := newFakeRadio(map[string][]model.Track{
+		"seed-01": {{ID: "seed-01", Title: "Seed Dup"}},
+	})
+	radio.gate = make(chan struct{})
+	ctrl := NewController(resolver, opener, sink, WithRadio(radio), WithAutoplay(true))
+	go ctrl.Run(ctx)
+
+	ctrl.Send(SetQueue{
+		Tracks:   []model.Track{{ID: "seed-01", Title: "Seed"}},
+		Index:    0,
+		AutoPlay: true,
+	})
+	waitTrackPlaying(t, ctrl, "seed-01")
+
+	ctrl.Send(Next{})
+	waitState(t, ctrl, StateResolving)
+	close(radio.gate)
+	waitState(t, ctrl, StateIdle)
+
+	cancel()
+	waitDone(t, ctrl)
+
+	// 2. Direct actor guard: enqueueAndPlayRadio with all tracks already in queue+history
+	// must transition out of StateResolving to StateIdle.
+	a := &actor{
+		ctrl:  NewController(resolver, opener, sink, WithRadio(radio), WithAutoplay(true)),
+		ctx:   context.Background(),
+		q:     newQueue(nil),
+		state: StateResolving,
+	}
+	a.q.Set([]model.Track{{ID: "seed-01"}, {ID: "radio-01"}}, 1)
+	a.q.Select(0) // pushes radio-01 (idx 1) to history
+	a.enqueueAndPlayRadio([]model.Track{{ID: "radio-01"}}, true)
+	if a.state != StateIdle {
+		t.Fatalf("actor wedged in state %s after empty second filter, want StateIdle", a.state)
+	}
+}
+
+func TestControllerRetryAttemptTwoPauseSync(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	resolver := newFakeResolver()
+	retryResolving := make(chan struct{})
+	releaseRetry := make(chan struct{})
+	var resolveNum atomic.Int32
+	resolver.onResolve = func(rCtx context.Context, target string) (model.StreamInfo, error) {
+		n := resolveNum.Add(1)
+		if n == 2 {
+			close(retryResolving)
+			select {
+			case <-releaseRetry:
+			case <-rCtx.Done():
+				return model.StreamInfo{}, rCtx.Err()
+			}
+		}
+		return model.StreamInfo{URL: "https://stream.example/" + target}, nil
+	}
+
+	opener := newFakeOpener()
+	opener.queueSources(&fakeSource{frames: 0}, &fakeSource{frames: 100})
+	sink := newFakeSink()
+	ctrl := NewController(resolver, opener, sink)
+	go ctrl.Run(ctx)
+
+	ctrl.Send(SetQueue{
+		Tracks:   []model.Track{{ID: "t1", Title: "T1"}},
+		Index:    0,
+		AutoPlay: true,
+	})
+	waitTrackPlaying(t, ctrl, "t1")
+
+	// Attempt 1 finishes with 0 frames -> triggers retry Attempt 2 (workerResolving).
+	sink.finishCurrent(nil)
+	<-retryResolving
+	waitState(t, ctrl, StateResolving)
+
+	// Pausing during Attempt 2 resolve must leave actor in StatePaused once Attempt 2 opens.
+	ctrl.Send(Pause{})
+	time.Sleep(15 * time.Millisecond)
+	close(releaseRetry)
+	waitState(t, ctrl, StatePaused)
+
+	cancel()
+	waitDone(t, ctrl)
+}

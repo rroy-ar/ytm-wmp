@@ -269,6 +269,10 @@ type workerStarted struct {
 	startedAt time.Time
 }
 
+type workerResolving struct {
+	gen uint64
+}
+
 type workerEnded struct {
 	gen uint64
 	eof bool
@@ -288,9 +292,57 @@ type workerRadio struct {
 }
 
 func (workerStarted) isWorkerMsg()         {}
+func (workerResolving) isWorkerMsg()       {}
 func (workerEnded) isWorkerMsg()           {}
 func (workerRadioPrefetched) isWorkerMsg() {}
 func (workerRadio) isWorkerMsg()           {}
+
+type taskSlot struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (s *taskSlot) start(parent context.Context, wg *sync.WaitGroup, fn func(context.Context)) {
+	s.cancelAsync()
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	s.cancel = cancel
+	s.done = done
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(done)
+		fn(ctx)
+	}()
+}
+
+func (s *taskSlot) cancelAsync() {
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	s.done = nil
+}
+
+func (s *taskSlot) stopAndWait() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.done != nil {
+		<-s.done
+	}
+	s.cancel = nil
+	s.done = nil
+}
+
+func (s *taskSlot) clear() {
+	s.cancel = nil
+	s.done = nil
+}
+
+func (s *taskSlot) isActive() bool {
+	return s.done != nil
+}
 
 type actor struct {
 	ctrl *Controller
@@ -304,18 +356,15 @@ type actor struct {
 	pauseRequested bool
 	autoplay       bool
 
-	gen          uint64
-	activeCancel context.CancelFunc
-	activeDone   chan struct{}
+	gen      uint64
+	active   taskSlot
+	prefetch taskSlot
+	radio    taskSlot
+	workers  sync.WaitGroup
 
 	prefetched         bool
-	prefetchCancel     context.CancelFunc
-	prefetchDone       chan struct{}
 	prefetchedRadioGen uint64
 	prefetchedRadio    []model.Track
-
-	radioCancel context.CancelFunc
-	radioDone   chan struct{}
 }
 
 func (a *actor) handleCommand(cmd Command) {
@@ -345,9 +394,9 @@ func (a *actor) handleCommand(cmd Command) {
 	case RemoveIndices:
 		a.cmdRemoveIndices(c.Indices)
 	case MoveTracks:
-		a.cmdMoveTracks(c.Indices, c.Target)
+		a.applyQueueEdit(func() bool { return a.q.MoveTracks(c.Indices, c.Target) })
 	case SortQueue:
-		a.cmdSortQueue()
+		a.applyQueueEdit(a.q.SortByTitle)
 	case UpdateTrack:
 		a.cmdUpdateTrack(c.Track)
 	case SetShuffle:
@@ -363,11 +412,18 @@ func (a *actor) handleCommand(cmd Command) {
 		if a.autoplay != enabled {
 			a.autoplay = enabled
 			if !enabled {
-				a.stopRadio()
+				a.radio.cancelAsync()
 				a.clearPrefetchState()
 			}
 			a.publish()
 		}
+	}
+}
+
+func (a *actor) clearPendingPause() {
+	if a.pauseRequested {
+		a.pauseRequested = false
+		a.ctrl.sink.Resume()
 	}
 }
 
@@ -377,10 +433,7 @@ func (a *actor) cmdPlay() {
 		return
 	}
 	if a.state == StateResolving || a.state == StateSeeking {
-		if a.pauseRequested {
-			a.pauseRequested = false
-			a.ctrl.sink.Resume()
-		}
+		a.clearPendingPause()
 		return
 	}
 	if a.state == StatePlaying {
@@ -390,7 +443,7 @@ func (a *actor) cmdPlay() {
 	if !ok {
 		return
 	}
-	a.startTrack(track, 0, StateResolving)
+	a.startTrack(track, 0, StateResolving, false)
 }
 
 func (a *actor) cmdPlayIndex(index int) {
@@ -399,7 +452,7 @@ func (a *actor) cmdPlayIndex(index int) {
 	}
 	track, _ := a.q.Current()
 	a.emit(TrackChanged{Index: a.q.Index(), Track: track})
-	a.startTrack(track, 0, StateResolving)
+	a.startTrack(track, 0, StateResolving, false)
 }
 
 func (a *actor) cmdPause() {
@@ -421,24 +474,25 @@ func (a *actor) cmdResume() {
 		a.transition(StatePlaying)
 		a.publish()
 	case StateResolving, StateSeeking:
-		if a.pauseRequested {
-			a.pauseRequested = false
-			a.ctrl.sink.Resume()
-		}
+		a.clearPendingPause()
 	}
 }
 
-func (a *actor) cmdStop() {
+func (a *actor) resetTo(state State) {
 	a.gen++
 	a.pauseRequested = false
 	a.baseOffset = 0
 	a.lastError = ""
 	a.clearPrefetchState()
-	a.transition(StateIdle)
+	a.transition(state)
 	a.publish()
-	a.stopActive()
-	a.stopPrefetch()
-	a.stopRadio()
+	a.active.stopAndWait()
+	a.prefetch.cancelAsync()
+	a.radio.cancelAsync()
+}
+
+func (a *actor) cmdStop() {
+	a.resetTo(StateIdle)
 }
 
 func (a *actor) cmdNext() {
@@ -446,27 +500,19 @@ func (a *actor) cmdNext() {
 		track, _ := a.q.Current()
 		slog.Debug("next track", "index", a.q.Index(), "len", a.q.Len(), "track_id", track.ID)
 		a.emit(TrackChanged{Index: a.q.Index(), Track: track})
-		a.startTrack(track, 0, StateResolving)
+		a.startTrack(track, 0, StateResolving, false)
 		return
 	}
 	if a.canAutoplay() {
 		if tracks := a.takePrefetchedRadio(); len(tracks) > 0 {
-			a.enqueueAndPlayRadio(tracks)
+			a.enqueueAndPlayRadio(tracks, false)
 			return
 		}
-		if a.radioDone != nil {
+		if a.radio.isActive() {
 			return
 		}
 		if cur, ok := a.q.Current(); ok && cur.ID != "" {
-			a.gen++
-			a.pauseRequested = false
-			a.baseOffset = 0
-			a.lastError = ""
-			a.clearPrefetchState()
-			a.transition(StateResolving)
-			a.publish()
-			a.stopActive()
-			a.stopPrefetch()
+			a.resetTo(StateResolving)
 			a.startRadioFetch(cur.ID, true)
 			return
 		}
@@ -479,13 +525,13 @@ func (a *actor) cmdPrev() {
 		track, _ := a.q.Current()
 		slog.Debug("prev track", "index", a.q.Index(), "len", a.q.Len(), "track_id", track.ID)
 		a.emit(TrackChanged{Index: a.q.Index(), Track: track})
-		a.startTrack(track, 0, StateResolving)
+		a.startTrack(track, 0, StateResolving, false)
 		return
 	}
 	if a.state == StatePlaying || a.state == StatePaused || a.state == StateSeeking {
 		if track, ok := a.q.Current(); ok {
 			slog.Debug("prev restarting current track", "index", a.q.Index(), "track_id", track.ID)
-			a.startTrack(track, 0, StateResolving)
+			a.startTrack(track, 0, StateResolving, false)
 		}
 	}
 }
@@ -504,15 +550,12 @@ func (a *actor) cmdSeek(pos time.Duration) {
 	if track.Duration > 0 && pos > track.Duration {
 		pos = track.Duration
 	}
-	a.startTrack(track, pos, StateSeeking)
+	keepPaused := a.state == StatePaused || (a.state == StateSeeking && a.pauseRequested)
+	a.startTrack(track, pos, StateSeeking, keepPaused)
 }
 
 func (a *actor) cmdSetVolume(v float64) {
-	if v < 0 {
-		v = 0
-	} else if v > 1 {
-		v = 1
-	}
+	v = audio.ClampVolume(v)
 	a.volume = v
 	a.ctrl.sink.SetVolume(v)
 	a.publish()
@@ -530,19 +573,10 @@ func (a *actor) cmdSetQueue(c SetQueue) {
 	}
 	a.emit(TrackChanged{Index: a.q.Index(), Track: track})
 	if c.AutoPlay {
-		a.startTrack(track, 0, StateResolving)
+		a.startTrack(track, 0, StateResolving, false)
 		return
 	}
-	a.gen++
-	a.pauseRequested = false
-	a.baseOffset = 0
-	a.lastError = ""
-	a.clearPrefetchState()
-	a.transition(StateIdle)
-	a.publish()
-	a.stopActive()
-	a.stopPrefetch()
-	a.stopRadio()
+	a.resetTo(StateIdle)
 }
 
 func (a *actor) cmdEnqueue(tracks []model.Track) {
@@ -568,8 +602,8 @@ func (a *actor) cmdRemoveIndices(indices []int) {
 		return
 	}
 	a.clearPrefetchState()
-	a.stopPrefetch()
-	a.stopRadio()
+	a.prefetch.cancelAsync()
+	a.radio.cancelAsync()
 	a.emit(QueueChanged{Len: a.q.Len(), Index: a.q.Index()})
 
 	if a.q.Len() == 0 {
@@ -580,32 +614,17 @@ func (a *actor) cmdRemoveIndices(indices []int) {
 		track, _ := a.q.Current()
 		a.emit(TrackChanged{Index: a.q.Index(), Track: track})
 		if wasActive {
-			a.startTrack(track, 0, StateResolving)
+			a.startTrack(track, 0, StateResolving, false)
 			return
 		}
-		a.gen++
-		a.pauseRequested = false
-		a.baseOffset = 0
-		a.lastError = ""
-		a.transition(StateIdle)
-		a.publish()
-		a.stopActive()
+		a.resetTo(StateIdle)
 		return
 	}
 	a.publish()
 }
 
-func (a *actor) cmdMoveTracks(indices []int, target int) {
-	if !a.q.MoveTracks(indices, target) {
-		return
-	}
-	a.clearPrefetchState()
-	a.emit(QueueChanged{Len: a.q.Len(), Index: a.q.Index()})
-	a.publish()
-}
-
-func (a *actor) cmdSortQueue() {
-	if !a.q.SortByTitle() {
+func (a *actor) applyQueueEdit(fn func() bool) {
+	if !fn() {
 		return
 	}
 	a.clearPrefetchState()
@@ -626,37 +645,40 @@ func (a *actor) cmdUpdateTrack(meta model.Track) {
 	}
 }
 
-func (a *actor) startTrack(track model.Track, offset time.Duration, targetState State) {
+func (a *actor) startTrack(track model.Track, offset time.Duration, targetState State, startPaused bool) {
 	a.gen++
 	gen := a.gen
 
-	a.pauseRequested = false
+	a.pauseRequested = startPaused
 	a.lastError = ""
 	a.baseOffset = offset
 	a.clearPrefetchState()
 	a.transition(targetState)
 	a.publish()
 
-	a.stopActive()
-	a.stopPrefetch()
-	a.stopRadio()
+	a.active.stopAndWait()
+	a.prefetch.cancelAsync()
+	a.radio.cancelAsync()
 
 	a.ctrl.sink.Begin()
+	if startPaused {
+		a.ctrl.sink.Pause()
+	}
 	a.ctrl.sink.SetVolume(a.volume)
 
-	playCtx, cancel := context.WithCancel(a.ctx)
-	done := make(chan struct{})
-	a.activeCancel = cancel
-	a.activeDone = done
-
-	go a.runWorker(playCtx, done, gen, track, offset)
+	a.active.start(a.ctx, &a.workers, func(playCtx context.Context) {
+		a.runWorker(playCtx, gen, track, offset)
+	})
 }
 
-func (a *actor) runWorker(ctx context.Context, done chan struct{}, gen uint64, track model.Track, offset time.Duration) {
-	defer close(done)
-
+func (a *actor) runWorker(ctx context.Context, gen uint64, track model.Track, offset time.Duration) {
 	const maxAttempts = 2
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if attempt > 1 {
+			if !a.sendWorkerMsg(ctx, workerResolving{gen: gen}) {
+				return
+			}
+		}
 		resolveStart := time.Now()
 		info, err := a.ctrl.resolver.Resolve(ctx, track.ID)
 		slog.Debug("resolve finished",
@@ -720,13 +742,23 @@ func (a *actor) sendWorkerMsg(ctx context.Context, msg workerMsg) bool {
 
 func (a *actor) handleWorker(msg workerMsg) {
 	switch m := msg.(type) {
+	case workerResolving:
+		if m.gen != a.gen {
+			return
+		}
+		if a.state == StatePaused {
+			a.pauseRequested = true
+		}
+		a.transition(StateResolving)
+		a.publish()
+
 	case workerStarted:
 		if m.gen != a.gen {
 			return
 		}
 		slog.Debug("playback pipeline started", "play_ms", time.Since(m.startedAt).Milliseconds(), "paused", a.pauseRequested)
 		nextState := StatePlaying
-		if a.pauseRequested {
+		if a.pauseRequested || a.state == StatePaused {
 			nextState = StatePaused
 		}
 		a.pauseRequested = false
@@ -738,7 +770,7 @@ func (a *actor) handleWorker(msg workerMsg) {
 		if m.gen != a.gen {
 			return
 		}
-		a.waitActiveDone()
+		a.active.stopAndWait()
 
 		if m.eof {
 			a.baseOffset = 0
@@ -751,12 +783,12 @@ func (a *actor) handleWorker(msg workerMsg) {
 				if a.q.Index() != prevIdx {
 					a.emit(TrackChanged{Index: a.q.Index(), Track: track})
 				}
-				a.startTrack(track, 0, StateResolving)
+				a.startTrack(track, 0, StateResolving, false)
 				return
 			}
 			if a.canAutoplay() {
 				if tracks := a.takePrefetchedRadio(); len(tracks) > 0 {
-					a.enqueueAndPlayRadio(tracks)
+					a.enqueueAndPlayRadio(tracks, false)
 					return
 				}
 				if cur, ok := a.q.Current(); ok && cur.ID != "" {
@@ -791,7 +823,7 @@ func (a *actor) handleWorker(msg workerMsg) {
 		if m.gen != a.gen {
 			return
 		}
-		a.waitRadioDone()
+		a.radio.clear()
 		if !a.canAutoplay() || len(m.tracks) == 0 {
 			if m.err != nil {
 				slog.Warn("autoplay radio fetch failed", "err", m.err)
@@ -802,243 +834,16 @@ func (a *actor) handleWorker(msg workerMsg) {
 			}
 			return
 		}
-		a.enqueueAndPlayRadio(m.tracks)
+		a.enqueueAndPlayRadio(m.tracks, m.fromNext)
 	}
-}
-
-func (a *actor) maybePrefetch() {
-	if a.state != StatePlaying || a.prefetched {
-		return
-	}
-	cur, ok := a.q.Current()
-	if !ok || cur.Duration <= 0 {
-		return
-	}
-	pos := a.baseOffset + a.ctrl.sink.Position()
-	if cur.Duration-pos > a.ctrl.prefetchWindow {
-		return
-	}
-
-	nextTrack, ok := a.q.PeekNext()
-	if ok && nextTrack.ID != "" {
-		a.prefetched = true
-		a.stopPrefetch()
-
-		pCtx, cancel := context.WithCancel(a.ctx)
-		done := make(chan struct{})
-		a.prefetchCancel = cancel
-		a.prefetchDone = done
-
-		go func() {
-			defer close(done)
-			_, err := a.ctrl.resolver.Resolve(pCtx, nextTrack.ID)
-			slog.Debug("prefetched next track URL", "track_id", nextTrack.ID, "err", err)
-		}()
-		return
-	}
-
-	if !ok && a.canAutoplay() && cur.ID != "" {
-		a.prefetched = true
-		a.stopPrefetch()
-
-		gen := a.gen
-		seedID := cur.ID
-		exclude := a.queueIDSet()
-		recent := a.recentIDSet(seedID)
-
-		pCtx, cancel := context.WithCancel(a.ctx)
-		done := make(chan struct{})
-		a.prefetchCancel = cancel
-		a.prefetchDone = done
-
-		go func() {
-			defer close(done)
-			tracks, err := a.ctrl.radio.Related(pCtx, seedID)
-			if err != nil {
-				slog.Debug("autoplay radio prefetch failed", "track_id", seedID, "err", err)
-				return
-			}
-			filtered := filterAutoplayTracks(tracks, seedID, exclude, recent, maxAutoplayBatch)
-			if len(filtered) == 0 {
-				return
-			}
-			if !a.sendWorkerMsg(pCtx, workerRadioPrefetched{gen: gen, tracks: filtered}) {
-				return
-			}
-			_, err = a.ctrl.resolver.Resolve(pCtx, filtered[0].ID)
-			slog.Debug("prefetched autoplay track URL", "track_id", filtered[0].ID, "err", err)
-		}()
-	}
-}
-
-func (a *actor) canAutoplay() bool {
-	return a.autoplay && a.ctrl.radio != nil && a.q.Repeat() == RepeatOff
-}
-
-func (a *actor) clearPrefetchState() {
-	a.prefetched = false
-	a.prefetchedRadio = nil
-	a.prefetchedRadioGen = 0
-}
-
-func (a *actor) takePrefetchedRadio() []model.Track {
-	if a.prefetchedRadioGen != a.gen || len(a.prefetchedRadio) == 0 {
-		return nil
-	}
-	tracks := a.prefetchedRadio
-	a.prefetchedRadio = nil
-	a.prefetchedRadioGen = 0
-	return tracks
-}
-
-func (a *actor) startRadioFetch(seedID string, fromNext bool) {
-	a.stopRadio()
-	a.gen++
-	gen := a.gen
-	exclude := a.queueIDSet()
-	recent := a.recentIDSet(seedID)
-
-	rCtx, cancel := context.WithCancel(a.ctx)
-	done := make(chan struct{})
-	a.radioCancel = cancel
-	a.radioDone = done
-
-	go func() {
-		defer close(done)
-		tracks, err := a.ctrl.radio.Related(rCtx, seedID)
-		var filtered []model.Track
-		if err == nil {
-			filtered = filterAutoplayTracks(tracks, seedID, exclude, recent, maxAutoplayBatch)
-		}
-		a.sendWorkerMsg(rCtx, workerRadio{
-			gen:      gen,
-			tracks:   filtered,
-			err:      err,
-			fromNext: fromNext,
-		})
-	}()
-}
-
-func (a *actor) enqueueAndPlayRadio(tracks []model.Track) {
-	if len(tracks) == 0 {
-		return
-	}
-	curID := ""
-	if cur, ok := a.q.Current(); ok {
-		curID = cur.ID
-	}
-	filtered := filterAutoplayTracks(tracks, curID, a.queueIDSet(), a.recentIDSet(curID), maxAutoplayBatch)
-	if len(filtered) == 0 {
-		return
-	}
-	a.q.Enqueue(filtered)
-	a.emit(QueueChanged{Len: a.q.Len(), Index: a.q.Index()})
-	if a.q.AutoAdvance() {
-		track, _ := a.q.Current()
-		slog.Debug("autoplay advancing to radio track", "index", a.q.Index(), "len", a.q.Len(), "track_id", track.ID)
-		a.emit(TrackChanged{Index: a.q.Index(), Track: track})
-		a.startTrack(track, 0, StateResolving)
-	}
-}
-
-func (a *actor) queueIDSet() map[string]struct{} {
-	return a.q.IDSet()
-}
-
-func (a *actor) recentIDSet(seedID string) map[string]struct{} {
-	out := a.q.RecentIDs(seedID, recentAvoidWindow+1)
-	if cur, ok := a.q.Current(); ok {
-		if id := model.NormalizeTrackID(cur.ID); id != "" {
-			out[id] = struct{}{}
-		}
-	}
-	return out
-}
-
-func filterAutoplayTracks(tracks []model.Track, seedID string, queueSet, recentSet map[string]struct{}, limit int) []model.Track {
-	if len(tracks) == 0 {
-		return nil
-	}
-	seedNorm := model.NormalizeTrackID(seedID)
-	filter := func(exclude map[string]struct{}) []model.Track {
-		var out []model.Track
-		seen := make(map[string]struct{}, len(tracks))
-		if seedNorm != "" {
-			seen[seedNorm] = struct{}{}
-		}
-		for _, tr := range tracks {
-			id := model.NormalizeTrackID(tr.ID)
-			if id == "" {
-				continue
-			}
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			if _, skip := exclude[id]; skip {
-				continue
-			}
-			seen[id] = struct{}{}
-			tr.ID = id
-			out = append(out, tr)
-			if limit > 0 && len(out) >= limit {
-				break
-			}
-		}
-		return out
-	}
-
-	if out := filter(queueSet); len(out) > 0 {
-		return out
-	}
-	return filter(recentSet)
-}
-
-func (a *actor) stopActive() {
-	if a.activeCancel != nil {
-		a.activeCancel()
-	}
-	a.waitActiveDone()
-}
-
-func (a *actor) waitActiveDone() {
-	if a.activeDone != nil {
-		<-a.activeDone
-		a.activeDone = nil
-	}
-	a.activeCancel = nil
-}
-
-func (a *actor) stopPrefetch() {
-	if a.prefetchCancel != nil {
-		a.prefetchCancel()
-	}
-	if a.prefetchDone != nil {
-		<-a.prefetchDone
-		a.prefetchDone = nil
-	}
-	a.prefetchCancel = nil
-}
-
-func (a *actor) stopRadio() {
-	if a.radioCancel != nil {
-		a.radioCancel()
-	}
-	a.waitRadioDone()
-}
-
-func (a *actor) waitRadioDone() {
-	if a.radioDone != nil {
-		<-a.radioDone
-		a.radioDone = nil
-	}
-	a.radioCancel = nil
 }
 
 func (a *actor) shutdown() {
 	a.gen++
-	a.stopActive()
-	a.stopPrefetch()
-	a.stopRadio()
+	a.active.stopAndWait()
+	a.prefetch.cancelAsync()
+	a.radio.cancelAsync()
+	a.workers.Wait()
 }
 
 func (a *actor) transition(to State) {

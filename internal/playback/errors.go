@@ -86,13 +86,13 @@ func ClassifyError(err error) *Error {
 			return &Error{
 				Kind:        ErrNetwork,
 				Cause:       err,
-				UserMessage: fmt.Sprintf("Network error while streaming audio (%v). Check your connection and retry.", err),
+				UserMessage: fmt.Sprintf("Network error while streaming audio (%v). Check your connection and retry.", procErr.Err),
 			}
 		}
 		return &Error{
 			Kind:        ErrFFmpeg,
 			Cause:       err,
-			UserMessage: fmt.Sprintf("Audio decoder error (%v).", err),
+			UserMessage: fmt.Sprintf("Audio decoder error (%v).", procErr.Err),
 		}
 	}
 
@@ -169,7 +169,7 @@ func ClassifyError(err error) *Error {
 }
 
 func looksLikeNetworkError(lower string) bool {
-	patterns := []string{
+	return containsAny(lower,
 		"timed out",
 		"timeout",
 		"temporary failure in name resolution",
@@ -179,17 +179,9 @@ func looksLikeNetworkError(lower string) bool {
 		"connection reset",
 		"unable to download",
 		"http error 5",
-		"http error 429",
-		"too many requests",
 		"tls",
 		"ssl",
-	}
-	for _, p := range patterns {
-		if strings.Contains(lower, p) {
-			return true
-		}
-	}
-	return false
+	)
 }
 
 func looksLikeRateLimit(lower string) bool {

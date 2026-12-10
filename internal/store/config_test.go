@@ -166,6 +166,9 @@ func TestDebouncedSaver(t *testing.T) {
 	if err := saver.MaybeFlush(build); err != nil {
 		t.Fatalf("MaybeFlush due = %v", err)
 	}
+	if err := saver.Wait(); err != nil {
+		t.Fatalf("Wait after MaybeFlush = %v", err)
+	}
 	if saver.Dirty() {
 		t.Fatal("expected Dirty() cleared after MaybeFlush")
 	}
@@ -222,5 +225,83 @@ func TestSanitizeScale(t *testing.T) {
 	}
 	if cfg.Scale != 1.3 {
 		t.Fatalf("cfg.Scale = %v, want 1.3", cfg.Scale)
+	}
+}
+
+func TestSanitizeSafetyAndQueueIndex(t *testing.T) {
+	callerWin := map[string]WindowState{WindowMain: {Visible: true}}
+	cfg := Config{
+		Balance: math.NaN(),
+		Windows: callerWin,
+		Queue: []TrackRef{
+			{ID: ""}, // dropped before QueueIndex
+			{ID: "0wRYvsfhsR8", DurationSec: math.MaxInt64},
+			{ID: "FGBhQbmPwH8", DurationSec: -5},
+		},
+		QueueIndex: 2,
+	}
+	got := Sanitize(cfg)
+	if len(callerWin) != 1 {
+		t.Fatalf("Sanitize mutated caller Windows map: %+v", callerWin)
+	}
+	if got.Balance != 0 {
+		t.Fatalf("NaN Balance = %v, want 0", got.Balance)
+	}
+	if got.QueueIndex != 1 {
+		t.Fatalf("QueueIndex = %d, want 1 after 1 invalid prefix item dropped", got.QueueIndex)
+	}
+	if len(got.Queue) != 2 || got.Queue[1].DurationSec != 0 {
+		t.Fatalf("Queue = %+v", got.Queue)
+	}
+	// ToModel must not overflow time.Duration for huge DurationSec.
+	if tr := got.Queue[0].ToModel(); tr.Duration <= 0 {
+		t.Fatalf("clamped Duration = %v, want > 0", tr.Duration)
+	}
+}
+
+func TestDebouncedSaverErrorBackoff(t *testing.T) {
+	// Point path into an existing regular file so AtomicWriteFile fails on MkdirAll.
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badPath := filepath.Join(blocker, "config.json")
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	saver := NewDebouncedSaver(badPath, 500*time.Millisecond, func() time.Time { return now })
+	calls := 0
+	build := func() Config {
+		calls++
+		return DefaultConfig()
+	}
+
+	saver.MarkDirty()
+	now = now.Add(600 * time.Millisecond)
+	_ = saver.MaybeFlush(build)
+	if err := saver.Wait(); err == nil {
+		t.Fatal("expected write error for impossible parent path")
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+	if !saver.Dirty() {
+		t.Fatal("expected Dirty() to remain true after write error")
+	}
+
+	// Immediate retries within backoff window must NOT invoke build/write.
+	for i := 0; i < 10; i++ {
+		now = now.Add(100 * time.Millisecond)
+		_ = saver.MaybeFlush(build)
+	}
+	if calls != 1 {
+		t.Fatalf("calls during backoff = %d, want 1 (no 60Hz retry storm)", calls)
+	}
+
+	// After 2s backoff expires, one retry occurs.
+	now = now.Add(2 * time.Second)
+	_ = saver.MaybeFlush(build)
+	_ = saver.Wait()
+	if calls != 2 {
+		t.Fatalf("calls after backoff = %d, want 2", calls)
 	}
 }

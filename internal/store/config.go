@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rroy-ar/ytm-wmp/internal/model"
@@ -88,20 +89,46 @@ func TrackRefFromModel(tr model.Track) TrackRef {
 	}
 }
 
+const maxTrackDurationSec = math.MaxInt64 / int64(time.Second)
+
+// Sanitize returns a normalized, persistence-safe copy of r without mutating
+// strings or overflowing time.Duration.
+func (r TrackRef) Sanitize() TrackRef {
+	id := model.NormalizeTrackID(r.ID)
+	durSec := r.DurationSec
+	if durSec < 0 {
+		durSec = 0
+	} else if durSec > maxTrackDurationSec {
+		durSec = maxTrackDurationSec
+	}
+	thumb := strings.TrimSpace(r.ThumbnailURL)
+	if strings.Contains(strings.ToLower(thumb), "googlevideo.com") {
+		thumb = ""
+	}
+	return TrackRef{
+		ID:           id,
+		Title:        strings.TrimSpace(r.Title),
+		Artist:       strings.TrimSpace(r.Artist),
+		Album:        strings.TrimSpace(r.Album),
+		DurationSec:  durSec,
+		ThumbnailURL: thumb,
+	}
+}
+
 // ToModel converts a persisted TrackRef back into a model.Track.
 func (r TrackRef) ToModel() model.Track {
-	id := model.NormalizeTrackID(r.ID)
+	clean := r.Sanitize()
 	var dur time.Duration
-	if r.DurationSec > 0 {
-		dur = time.Duration(r.DurationSec) * time.Second
+	if clean.DurationSec > 0 {
+		dur = time.Duration(clean.DurationSec) * time.Second
 	}
 	return model.Track{
-		ID:           id,
-		Title:        r.Title,
-		Artist:       r.Artist,
-		Album:        r.Album,
+		ID:           clean.ID,
+		Title:        clean.Title,
+		Artist:       clean.Artist,
+		Album:        clean.Album,
 		Duration:     dur,
-		ThumbnailURL: r.ThumbnailURL,
+		ThumbnailURL: clean.ThumbnailURL,
 	}
 }
 
@@ -178,22 +205,16 @@ func DefaultConfig() Config {
 // Migrate decodes raw config JSON, upgrades older schema versions, and clamps
 // fields into safe ranges.
 func Migrate(raw []byte) (Config, error) {
-	var probe struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal(raw, &probe); err != nil {
-		return Config{}, fmt.Errorf("parsing config version: %w", err)
-	}
-	if probe.Version < 0 || probe.Version > CurrentVersion {
-		return Config{}, fmt.Errorf("%w: got %d, max %d", ErrUnsupportedVersion, probe.Version, CurrentVersion)
-	}
-
 	cfg := DefaultConfig()
+	cfg.Version = 0
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return Config{}, fmt.Errorf("parsing config: %w", err)
 	}
+	if cfg.Version < 0 || cfg.Version > CurrentVersion {
+		return Config{}, fmt.Errorf("%w: got %d, max %d", ErrUnsupportedVersion, cfg.Version, CurrentVersion)
+	}
 
-	// Version 0 -> 1 migration: defaults were already pre-populated before unmarshal.
+	// Version 0 -> 1 migration: defaults were pre-populated before unmarshal.
 	cfg.Version = CurrentVersion
 	return Sanitize(cfg), nil
 }
@@ -224,7 +245,9 @@ func Sanitize(cfg Config) Config {
 		cfg.Volume = 1
 	}
 
-	if math.IsNaN(cfg.Balance) || cfg.Balance < -1 {
+	if math.IsNaN(cfg.Balance) {
+		cfg.Balance = 0
+	} else if cfg.Balance < -1 {
 		cfg.Balance = -1
 	} else if cfg.Balance > 1 {
 		cfg.Balance = 1
@@ -251,28 +274,37 @@ func Sanitize(cfg Config) Config {
 		cfg.Repeat = RepeatOff
 	}
 
-	if cfg.Windows == nil {
-		cfg.Windows = make(map[string]WindowState, 3)
+	windows := make(map[string]WindowState, len(cfg.Windows)+3)
+	for k, v := range cfg.Windows {
+		windows[k] = v
 	}
-	if _, ok := cfg.Windows[WindowMain]; !ok {
-		cfg.Windows[WindowMain] = WindowState{Visible: true}
+	if _, ok := windows[WindowMain]; !ok {
+		windows[WindowMain] = WindowState{Visible: true}
 	}
-	if _, ok := cfg.Windows[WindowEQ]; !ok {
-		cfg.Windows[WindowEQ] = WindowState{Visible: false}
+	if _, ok := windows[WindowEQ]; !ok {
+		windows[WindowEQ] = WindowState{Visible: false}
 	}
-	if _, ok := cfg.Windows[WindowPlaylist]; !ok {
-		cfg.Windows[WindowPlaylist] = WindowState{Visible: true}
+	if _, ok := windows[WindowPlaylist]; !ok {
+		windows[WindowPlaylist] = WindowState{Visible: true}
 	}
+	cfg.Windows = windows
 
 	if len(cfg.Queue) > 0 {
 		clean := make([]TrackRef, 0, len(cfg.Queue))
-		for _, ref := range cfg.Queue {
-			norm := TrackRefFromModel(ref.ToModel())
+		origIdx := cfg.QueueIndex
+		droppedBefore := 0
+		for i, ref := range cfg.Queue {
+			norm := ref.Sanitize()
 			if norm.ID != "" {
 				clean = append(clean, norm)
+			} else if origIdx >= 0 && i < origIdx {
+				droppedBefore++
 			}
 		}
 		cfg.Queue = clean
+		if origIdx >= 0 {
+			cfg.QueueIndex = origIdx - droppedBefore
+		}
 	}
 	if len(cfg.Queue) == 0 {
 		cfg.Queue = nil
@@ -311,13 +343,20 @@ func Save(path string, cfg Config) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	cfg = Sanitize(cfg)
-	data, err := json.MarshalIndent(cfg, "", "  ")
+	data, err := marshalConfig(cfg)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
 	return AtomicWriteFile(path, data)
+}
+
+func marshalConfig(cfg Config) ([]byte, error) {
+	cfg = Sanitize(cfg)
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
 
 // AtomicWriteFile writes data to a temporary file in the destination directory,
@@ -351,10 +390,18 @@ func AtomicWriteFile(path string, data []byte) error {
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		if runtime.GOOS == "windows" {
-			_ = os.Remove(path)
+			backupPath := path + ".bak"
+			_ = os.Remove(backupPath)
+			hadOrig := os.Rename(path, backupPath) == nil
 			if err2 := os.Rename(tmpPath, path); err2 == nil {
+				if hadOrig {
+					_ = os.Remove(backupPath)
+				}
 				cleanup = false
 				return nil
+			}
+			if hadOrig {
+				_ = os.Rename(backupPath, path)
 			}
 		}
 		return err
@@ -363,26 +410,38 @@ func AtomicWriteFile(path string, data []byte) error {
 	return nil
 }
 
-// DebouncedSaver batches rapid configuration updates on the UI thread and
-// flushes atomically once the debounce period elapses or on explicit Flush.
-type DebouncedSaver struct {
+const (
+	initialSaveBackoff = 2 * time.Second
+	maxSaveBackoff     = 60 * time.Second
+)
+
+// DebouncedFileSaver batches rapid updates and performs AtomicWriteFile off the
+// caller's thread during MaybeFlush, with exponential error backoff and
+// synchronous Flush for shutdown.
+type DebouncedFileSaver struct {
 	path     string
 	debounce time.Duration
 	now      func() time.Time
 
-	dirty  bool
-	saveAt time.Time
+	mu        sync.Mutex
+	dirty     bool
+	dirtyGen  uint64
+	saveAt    time.Time
+	backoff   time.Duration
+	writing   bool
+	writeDone chan struct{}
+	lastErr   error
 }
 
-// NewDebouncedSaver creates a DebouncedSaver targeting path.
-func NewDebouncedSaver(path string, debounce time.Duration, now func() time.Time) *DebouncedSaver {
+// NewDebouncedFileSaver creates a thread-safe DebouncedFileSaver targeting path.
+func NewDebouncedFileSaver(path string, debounce time.Duration, now func() time.Time) *DebouncedFileSaver {
 	if debounce <= 0 {
 		debounce = DefaultSaveDebounce
 	}
 	if now == nil {
 		now = time.Now
 	}
-	return &DebouncedSaver{
+	return &DebouncedFileSaver{
 		path:     path,
 		debounce: debounce,
 		now:      now,
@@ -390,36 +449,205 @@ func NewDebouncedSaver(path string, debounce time.Duration, now func() time.Time
 }
 
 // MarkDirty schedules a save after the debounce interval.
-func (d *DebouncedSaver) MarkDirty() {
+func (d *DebouncedFileSaver) MarkDirty() {
 	if d == nil || d.path == "" {
 		return
 	}
+	d.mu.Lock()
 	d.dirty = true
+	d.dirtyGen++
+	d.backoff = 0
 	d.saveAt = d.now().Add(d.debounce)
+	d.mu.Unlock()
+}
+
+// Dirty reports whether an unpersisted change is pending.
+func (d *DebouncedFileSaver) Dirty() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	dirty := d.dirty
+	d.mu.Unlock()
+	return dirty
+}
+
+// MaybeFlush asynchronously writes marshal() if dirty and the debounce deadline
+// (or error backoff deadline) has passed, so callers on the UI thread never
+// block on fsync.
+func (d *DebouncedFileSaver) MaybeFlush(marshal func() ([]byte, error)) error {
+	if d == nil || d.path == "" {
+		return nil
+	}
+	d.mu.Lock()
+	if d.writing || !d.dirty || d.now().Before(d.saveAt) {
+		err := d.lastErr
+		d.lastErr = nil
+		d.mu.Unlock()
+		return err
+	}
+	gen := d.dirtyGen
+	path := d.path
+	d.writing = true
+	done := make(chan struct{})
+	d.writeDone = done
+	prevErr := d.lastErr
+	d.lastErr = nil
+	d.mu.Unlock()
+
+	data, err := marshal()
+	if err != nil {
+		d.mu.Lock()
+		d.finishWriteLocked(gen, err)
+		d.mu.Unlock()
+		close(done)
+		return err
+	}
+
+	go func() {
+		writeErr := AtomicWriteFile(path, data)
+		d.mu.Lock()
+		d.finishWriteLocked(gen, writeErr)
+		if writeErr != nil {
+			d.lastErr = writeErr
+		}
+		d.mu.Unlock()
+		close(done)
+	}()
+	return prevErr
+}
+
+// Wait blocks until any in-flight asynchronous write completes and returns its
+// error, if any.
+func (d *DebouncedFileSaver) Wait() error {
+	if d == nil {
+		return nil
+	}
+	for {
+		d.mu.Lock()
+		writing := d.writing
+		done := d.writeDone
+		err := d.lastErr
+		if !writing {
+			d.lastErr = nil
+			d.mu.Unlock()
+			return err
+		}
+		d.mu.Unlock()
+		<-done
+	}
+}
+
+// Flush waits for any in-flight write and immediately persists marshal() if dirty.
+func (d *DebouncedFileSaver) Flush(marshal func() ([]byte, error)) error {
+	if d == nil || d.path == "" {
+		return nil
+	}
+	for {
+		d.mu.Lock()
+		if d.writing {
+			done := d.writeDone
+			d.mu.Unlock()
+			<-done
+			continue
+		}
+		if !d.dirty {
+			err := d.lastErr
+			d.lastErr = nil
+			d.mu.Unlock()
+			return err
+		}
+		gen := d.dirtyGen
+		path := d.path
+		d.writing = true
+		done := make(chan struct{})
+		d.writeDone = done
+		d.lastErr = nil
+		d.mu.Unlock()
+
+		data, err := marshal()
+		if err == nil {
+			err = AtomicWriteFile(path, data)
+		}
+		d.mu.Lock()
+		d.finishWriteLocked(gen, err)
+		d.mu.Unlock()
+		close(done)
+		return err
+	}
+}
+
+func (d *DebouncedFileSaver) finishWriteLocked(gen uint64, err error) {
+	d.writing = false
+	if err == nil {
+		d.backoff = 0
+		if d.dirtyGen == gen {
+			d.dirty = false
+		}
+		return
+	}
+	if d.backoff == 0 {
+		d.backoff = initialSaveBackoff
+	} else {
+		d.backoff *= 2
+		if d.backoff > maxSaveBackoff {
+			d.backoff = maxSaveBackoff
+		}
+	}
+	if d.dirtyGen == gen {
+		d.saveAt = d.now().Add(d.backoff)
+	}
+}
+
+// DebouncedSaver batches rapid configuration updates on the UI thread and
+// flushes atomically once the debounce period elapses or on explicit Flush.
+type DebouncedSaver struct {
+	inner *DebouncedFileSaver
+}
+
+// NewDebouncedSaver creates a DebouncedSaver targeting path.
+func NewDebouncedSaver(path string, debounce time.Duration, now func() time.Time) *DebouncedSaver {
+	return &DebouncedSaver{inner: NewDebouncedFileSaver(path, debounce, now)}
+}
+
+// MarkDirty schedules a save after the debounce interval.
+func (d *DebouncedSaver) MarkDirty() {
+	if d != nil {
+		d.inner.MarkDirty()
+	}
 }
 
 // Dirty reports whether an unpersisted change is pending.
 func (d *DebouncedSaver) Dirty() bool {
-	return d != nil && d.dirty
+	return d != nil && d.inner.Dirty()
 }
 
-// MaybeFlush saves buildCfg() if dirty and the debounce deadline has passed.
+// Wait blocks until any in-flight asynchronous save completes.
+func (d *DebouncedSaver) Wait() error {
+	if d == nil {
+		return nil
+	}
+	return d.inner.Wait()
+}
+
+func marshalConfigJSON(buildCfg func() Config) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		return marshalConfig(buildCfg())
+	}
+}
+
+// MaybeFlush asynchronously saves buildCfg() if dirty and the debounce deadline has passed.
 func (d *DebouncedSaver) MaybeFlush(buildCfg func() Config) error {
-	if d == nil || !d.dirty || d.path == "" || d.now().Before(d.saveAt) {
+	if d == nil {
 		return nil
 	}
-	return d.Flush(buildCfg)
+	return d.inner.MaybeFlush(marshalConfigJSON(buildCfg))
 }
 
-// Flush immediately saves buildCfg() if dirty, clearing the dirty flag on success.
+// Flush waits for any pending async write and immediately saves buildCfg() if dirty.
 func (d *DebouncedSaver) Flush(buildCfg func() Config) error {
-	if d == nil || !d.dirty || d.path == "" {
+	if d == nil {
 		return nil
 	}
-	cfg := buildCfg()
-	if err := Save(d.path, cfg); err != nil {
-		return err
-	}
-	d.dirty = false
-	return nil
+	return d.inner.Flush(marshalConfigJSON(buildCfg))
 }

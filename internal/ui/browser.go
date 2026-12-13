@@ -962,21 +962,6 @@ func (g *Game) moveResultSelection(delta int) {
 	g.requestVisibleArtwork()
 }
 
-func stepSelection(selected, scroll, count, delta int) (int, int) {
-	next := selected + delta
-	if next < 0 {
-		next = 0
-	} else if next >= count {
-		next = count - 1
-	}
-	if next < scroll {
-		scroll = next
-	} else if next >= scroll+VisibleResultRows {
-		scroll = next - VisibleResultRows + 1
-	}
-	return next, scroll
-}
-
 func (g *Game) scrollResults(delta int) {
 	v := g.activeBrowserList()
 	sc := clampScroll(v.scroll+delta, v.len())
@@ -989,15 +974,4 @@ func (g *Game) clampQueueBrowserScroll() {
 	if g.queueSelected >= len(g.snap.Queue) && len(g.snap.Queue) > 0 {
 		g.queueSelected = len(g.snap.Queue) - 1
 	}
-}
-
-func clampScroll(offset, count int) int {
-	if count <= VisibleResultRows || offset < 0 {
-		return 0
-	}
-	maxOffset := count - VisibleResultRows
-	if offset > maxOffset {
-		return maxOffset
-	}
-	return offset
 }

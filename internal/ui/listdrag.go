@@ -290,3 +290,29 @@ func drawDropIndicator(screen *ebiten.Image, d *listDragState, listRect image.Re
 	vector.DrawFilledRect(screen, x, float32(lineY-2), 2, 4, col, false)
 	vector.DrawFilledRect(screen, float32(listRect.Max.X)-padX-2, float32(lineY-2), 2, 4, col, false)
 }
+
+func stepSelection(selected, scroll, count, delta int) (int, int) {
+	next := selected + delta
+	if next < 0 {
+		next = 0
+	} else if next >= count {
+		next = count - 1
+	}
+	if next < scroll {
+		scroll = next
+	} else if next >= scroll+VisibleResultRows {
+		scroll = next - VisibleResultRows + 1
+	}
+	return next, scroll
+}
+
+func clampScroll(offset, count int) int {
+	if count <= VisibleResultRows || offset < 0 {
+		return 0
+	}
+	maxOffset := count - VisibleResultRows
+	if offset > maxOffset {
+		return maxOffset
+	}
+	return offset
+}

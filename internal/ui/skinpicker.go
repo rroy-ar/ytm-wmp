@@ -5,11 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/rroy-ar/ytm-wmp/internal/skin"
+	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
 )
 
 const (
@@ -202,4 +206,82 @@ func defaultSkinStartDir(skinPath string) string {
 		}
 	}
 	return ""
+}
+
+func (g *Game) openSkinPicker() {
+	if g.skinPickActive {
+		return
+	}
+	picker := g.skinPicker
+	if picker == nil {
+		picker = pickSkinFile
+	}
+	startDir := defaultSkinStartDir(g.skinPath)
+	g.skinPickActive = true
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		path, err := picker(g.ctx, startDir)
+		if g.ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			g.sendSkinLoad(skinLoadResult{err: err})
+			return
+		}
+		path = strings.TrimSpace(path)
+		if path == "" {
+			g.sendSkinLoad(skinLoadResult{})
+			return
+		}
+		loaded, err := skin.Open(path)
+		if g.ctx.Err() != nil {
+			return
+		}
+		g.sendSkinLoad(skinLoadResult{path: path, skin: loaded, err: err})
+	}()
+}
+
+func (g *Game) sendSkinLoad(res skinLoadResult) {
+	if g.skinLoadCh == nil {
+		return
+	}
+	select {
+	case g.skinLoadCh <- res:
+	case <-g.ctx.Done():
+	}
+}
+
+func (g *Game) drainSkinLoads() {
+	if g.skinLoadCh == nil {
+		return
+	}
+	for {
+		select {
+		case res := <-g.skinLoadCh:
+			g.skinPickActive = false
+			if res.err != nil {
+				g.setError(res.err.Error())
+				continue
+			}
+			if res.skin == nil {
+				continue
+			}
+			if g.view != nil {
+				g.view.Deallocate()
+			}
+			g.skin = res.skin
+			g.skinPath = res.path
+			g.skinName = filepath.Base(res.path)
+			g.view = skinview.New(res.skin)
+			g.invalidatePanelCaches()
+			g.clearError()
+			g.markConfigDirty()
+			g.setTransientStatus("SKIN: " + strings.ToUpper(g.skinName))
+			g.pushToast(toastInfo, "Skin: "+g.skinName, defaultInfoToastTTL)
+			slog.Info("skin reloaded", "path", res.path, "sheets", res.skin.SheetNames())
+		default:
+			return
+		}
+	}
 }

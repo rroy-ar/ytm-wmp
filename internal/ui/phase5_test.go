@@ -285,8 +285,8 @@ func TestToastsAndMissingDependencyAlert(t *testing.T) {
 
 	// Clicking SETTINGS action opens Settings panel.
 	g.onClick(WidgetToastAction)
-	if !g.showSettings || !g.browserMode || g.hidePL {
-		t.Fatalf("ToastAction did not open Settings (showSettings=%v browserMode=%v hidePL=%v)", g.showSettings, g.browserMode, g.hidePL)
+	if !g.inSettings() || !g.inBrowser() || !g.showPL() {
+		t.Fatalf("ToastAction did not open Settings (inSettings=%v inBrowser=%v showPL=%v)", g.inSettings(), g.inBrowser(), g.showPL())
 	}
 
 	// Info toast expires when deadline passes; dismiss clears active toast.
@@ -364,7 +364,7 @@ func TestSettingsScaleBufferCacheAndTools(t *testing.T) {
 	}
 
 	g.onClick(WidgetBrowserSettings)
-	if !g.showSettings {
+	if !g.inSettings() {
 		t.Fatal("WidgetBrowserSettings did not open Settings")
 	}
 
@@ -424,14 +424,14 @@ func TestSettingsScaleBufferCacheAndTools(t *testing.T) {
 	g.Draw(ebiten.NewImage(WindowWidth, WindowHeight))
 
 	g.onClick(WidgetSettingsClose)
-	if g.showSettings {
+	if g.inSettings() {
 		t.Fatal("WidgetSettingsClose did not close Settings")
 	}
 
 	// Inline edit widgets must not be hit-testable when editTargetNone.
 	g.openSettings()
-	dy := g.browserDeltaY()
-	hit := topmostAt(SettingsInlinePasteBounds.Min.X+dy*0+2, SettingsInlinePasteBounds.Min.Y+dy+2, g.activeWidgets())
+	dy := g.plTop()
+	hit := topmostAt(SettingsInlinePasteBounds.Min.X+2, SettingsInlinePasteBounds.Min.Y+dy+2, g.activeWidgets())
 	if hit == WidgetSettingsInlinePaste || hit == WidgetSettingsInlineApply || hit == WidgetSettingsInlineInput || hit == WidgetSettingsInlineCancel {
 		t.Fatalf("invisible inline widget %q was hit-testable when editTargetNone", hit)
 	}
@@ -498,7 +498,7 @@ func TestConfigPersistenceColdStartRoundTrip(t *testing.T) {
 	g1.onClick(WidgetSettingsBuffer)
 	g1.onClick(WidgetSettingsClose)
 	g1.searchQuery = "daft punk"
-	g1.browserMode = true
+	g1.bottom = bottomBrowser
 	g1.markConfigDirty()
 	g1.Close()
 
@@ -524,16 +524,16 @@ func TestConfigPersistenceColdStartRoundTrip(t *testing.T) {
 		WithInitialConfig(loaded),
 	)
 	defer g2.Close()
-	if !g2.showEQ || g2.hidePL || !g2.browserMode || !g2.timeRemaining || g2.scale != 1.1 || g2.bufferMs != 100 || g2.searchQuery != "daft punk" {
-		t.Fatalf("restored Game state mismatch: showEQ=%v hidePL=%v browser=%v rem=%v scale=%v buf=%d query=%q",
-			g2.showEQ, g2.hidePL, g2.browserMode, g2.timeRemaining, g2.scale, g2.bufferMs, g2.searchQuery)
+	if !g2.showEQ() || !g2.showPL() || !g2.inBrowser() || !g2.timeRemaining || g2.scale != 1.1 || g2.bufferMs != 100 || g2.searchQuery != "daft punk" {
+		t.Fatalf("restored Game state mismatch: showEQ=%v showPL=%v browser=%v rem=%v scale=%v buf=%d query=%q",
+			g2.showEQ(), g2.showPL(), g2.inBrowser(), g2.timeRemaining, g2.scale, g2.bufferMs, g2.searchQuery)
 	}
 }
 
 func TestBrowserArtistAlbumsListViewIsCollection(t *testing.T) {
 	g := NewGame(context.Background(), nil, newFakeController(), &fakeAudioLifecycle{})
 	defer g.Close()
-	g.browserMode = true
+	g.bottom = bottomBrowser
 	g.detailStack = []detailFrame{{
 		detail: catalog.CollectionDetail{
 			Collection: catalog.Collection{ID: "UC123", Kind: catalog.CollectionArtist, Title: "Daft Punk"},

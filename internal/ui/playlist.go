@@ -309,7 +309,7 @@ func (g *Game) updatePlaylistDragAt(topY, cy int, pressed, justPressed, ctrlHeld
 }
 
 func (g *Game) handlePlaylistKeys() {
-	if g.focusedPanel != panelPlaylist || g.browserMode || g.hidePL {
+	if g.focusedPanel != panelPlaylist || g.inBrowser() || !g.showPL() {
 		return
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyDelete) {
@@ -361,13 +361,13 @@ func (g *Game) onPlaylistClick(id string) bool {
 	switch id {
 	case WidgetPlaylistShade:
 		g.plMenu = plMenuNone
-		g.shadePL = !g.shadePL
+		g.panels[panelPlaylist].shaded = !g.panels[panelPlaylist].shaded
 		g.syncWindowSize()
 		g.markConfigDirty()
 		return true
 	case WidgetPlaylistClose:
 		g.plMenu = plMenuNone
-		g.hidePL = true
+		g.panels[panelPlaylist].visible = false
 		g.syncWindowSize()
 		g.markConfigDirty()
 		return true

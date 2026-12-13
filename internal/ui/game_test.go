@@ -504,8 +504,8 @@ func TestMetadataEnrichmentAndArtworkUploadAndDraw(t *testing.T) {
 
 	// Toggle now-playing artwork modal; Update/click uploads the 300x300 texture.
 	g.onClick(WidgetNowPlayingArt)
-	if !g.showArtModal {
-		t.Fatal("showArtModal should toggle true")
+	if !g.artModalOpen() {
+		t.Fatal("art modal should toggle true")
 	}
 	if g.artTex["0wRYvsfhsR8"].nowPlaying == nil {
 		t.Fatal("expected 300x300 nowPlaying texture to upload when modal opens")

@@ -159,7 +159,7 @@ func TestDockedRackTogglesResizeOnlyOnDiscreteChangesAndDrawsAllModes(t *testing
 
 	// Switch to Browser mode via Eject while EQ is open and draw.
 	g.onClick(WidgetEject)
-	if !g.browserMode {
+	if !g.inBrowser() {
 		t.Fatal("WidgetEject should switch to browserMode")
 	}
 	g.Draw(screen)
@@ -463,7 +463,7 @@ func TestDrawEQWithPartial275x294Sheet(t *testing.T) {
 			t.Fatal("EQPreampLine should be absent on 275x294 eqmain.bmp")
 		}
 
-		g.showEQ = true
+		g.panels[panelEQ].visible = true
 		screen := ebiten.NewImage(275, 464)
 		for _, preamp := range []float64{0, 50, 100} {
 			g.eqPreamp = preamp
@@ -496,7 +496,7 @@ func TestDrawEQWithPartial275x294Sheet(t *testing.T) {
 			t.Fatal("EQPreampLine should be absent on 275x314 eqmain.bmp")
 		}
 
-		g.showEQ = true
+		g.panels[panelEQ].visible = true
 		screen := ebiten.NewImage(275, 464)
 		g.Draw(screen)
 	})

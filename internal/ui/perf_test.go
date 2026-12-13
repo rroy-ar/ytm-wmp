@@ -215,7 +215,7 @@ func TestPanelCachesHitOnVisualizerOnlyUpdates(t *testing.T) {
 
 	g := NewGame(context.Background(), s, ctrl, &fakeAudioLifecycle{})
 	defer g.Close()
-	g.showEQ = true
+	g.panels[panelEQ].visible = true
 	if err := g.Update(); err != nil {
 		t.Fatalf("Update = %v", err)
 	}
@@ -276,7 +276,7 @@ func newBenchGame(b *testing.B) (*Game, *fakeSeqVisSink, *fakeController, *ebite
 		Index:    0,
 	})
 	g := NewGame(context.Background(), s, ctrl, sink)
-	g.showEQ = true
+	g.panels[panelEQ].visible = true
 	if err := g.Update(); err != nil {
 		b.Fatalf("Update = %v", err)
 	}

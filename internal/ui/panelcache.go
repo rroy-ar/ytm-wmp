@@ -73,14 +73,9 @@ type uiDigest struct {
 	scale         float64
 	windowFocused bool
 	focusedPanel  panelKind
-	shadeMain     bool
-	shadeEQ       bool
-	shadePL       bool
-	showEQ        bool
-	hidePL        bool
-	browserMode   bool
-	showSettings  bool
-	showArtModal  bool
+	panels        [3]panelSlot
+	bottom        bottomMode
+	modal         activeModal
 
 	// Playback & main window state
 	state           playback.State
@@ -295,12 +290,9 @@ func (g *Game) syncUIDigest(now time.Time) {
 	var layoutBits dirtyBits
 	updateField(&d.view, g.view, &layoutBits, dirtyAll)
 	updateField(&d.scale, store.SanitizeScale(g.scale), &layoutBits, dirtyAll)
-	updateField(&d.showEQ, g.showEQ, &layoutBits, dirtyAll)
-	updateField(&d.shadeMain, g.shadeMain, &layoutBits, dirtyAll)
-	updateField(&d.shadeEQ, g.shadeEQ, &layoutBits, dirtyAll)
-	updateField(&d.shadePL, g.shadePL, &layoutBits, dirtyAll)
-	updateField(&d.hidePL, g.hidePL, &layoutBits, dirtyAll)
-	updateField(&d.browserMode, g.browserMode, &layoutBits, dirtyAll)
+	updateField(&d.panels, g.panels, &layoutBits, dirtyAll)
+	updateField(&d.bottom, g.bottom, &layoutBits, dirtyAll)
+	updateField(&d.modal, g.modal, &layoutBits, dirtyBrowser)
 	bits |= layoutBits
 
 	winFocusedChanged := d.windowFocused != g.windowFocused
@@ -369,13 +361,13 @@ func (g *Game) syncUIDigest(now time.Time) {
 		d.marqueeStep = g.marqueeStep
 		msg := g.marqueeText(snap)
 		updateField(&d.marqueeMsg, msg, &bits, dirtyMain)
-		if !g.shadeMain {
+		if !g.mainShaded() {
 			updateField(&d.marqueeScroll, g.marqueeScrollPx(msg), &bits, dirtyMain)
 		}
 	}
 
-	if g.showEQ {
-		if g.shadeEQ {
+	if g.showEQ() {
+		if g.eqShaded() {
 			if (bits & dirtyMain) != 0 {
 				// Shade EQ shares main's canvas.
 			}
@@ -388,7 +380,7 @@ func (g *Game) syncUIDigest(now time.Time) {
 		}
 	}
 
-	if !g.hidePL && !g.shadePL && !g.browserMode && g.view != nil {
+	if g.showPL() && !g.plShaded() && !g.inBrowser() && g.view != nil {
 		plDragTarget := -1
 		if g.plDrag.active {
 			plDragTarget = g.plDrag.target
@@ -432,9 +424,8 @@ func (g *Game) syncUIDigest(now time.Time) {
 		}
 	}
 
-	if !g.hidePL && !g.shadePL && (g.browserMode || g.view == nil) {
-		updateField(&d.showSettings, g.showSettings, &bits, dirtyBrowser)
-		if g.showSettings {
+	if g.showPL() && !g.plShaded() && (g.inBrowser() || g.view == nil) {
+		if g.inSettings() {
 			updateField(&d.skinName, g.skinName, &bits, dirtyBrowser)
 			updateField(&d.skinPath, g.skinPath, &bits, dirtyBrowser)
 			updateField(&d.bufferMs, g.bufferMs, &bits, dirtyBrowser)
@@ -478,13 +469,12 @@ func (g *Game) syncUIDigest(now time.Time) {
 				d.detailShowAlb != detailShowAlb || d.detailScroll != detailScroll ||
 				d.browserCount != bCount
 
-			updateField(&d.showArtModal, g.showArtModal, &bits, dirtyBrowser)
 			updateField(&d.activeTab, g.activeTab, &bits, dirtyBrowser)
 			updateField(&d.searchQuery, g.searchQuery, &bits, dirtyBrowser)
 			updateField(&d.searchFocused, g.searchFocused, &bits, dirtyBrowser)
 			updateField(&d.searchCaret, g.searchField.Caret(), &bits, dirtyBrowser)
 			updateField(&d.searchPreedit, g.searchField.Preedit(), &bits, dirtyBrowser)
-			updateField(&d.caretBlink, g.searchFocused && !g.showArtModal && (g.tick/20)%2 == 0, &bits, dirtyBrowser)
+			updateField(&d.caretBlink, g.searchFocused && !g.artModalOpen() && (g.tick/20)%2 == 0, &bits, dirtyBrowser)
 			updateField(&d.searchStatus, g.searchStatus, &bits, dirtyBrowser)
 			updateField(&d.selectedResult, g.selectedResult, &bits, dirtyBrowser)
 			updateField(&d.scrollOffset, g.scrollOffset, &bits, dirtyBrowser)

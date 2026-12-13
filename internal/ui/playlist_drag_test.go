@@ -362,22 +362,22 @@ func stepBrowserQueueDragInput(g *Game, dy, cx, cy int, pressed bool) (clicked s
 
 func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	g, ctrl := newPlaylistDragGame(t, 10, true)
-	g.browserMode = true
+	g.bottom = bottomBrowser
 	g.switchBrowserTab(browserTabQueue)
 	g.ensureBrowserCache()
-	dy := g.browserDeltaY()
+	plTop := g.plTop()
 	screen := ebiten.NewImage(WindowWidth, g.canvasHeight())
 	g.Draw(screen)
 	initialRedraws := g.browserCache.redraws
 
 	// 1. Drag row 1 down past row 4 (slot 5 -> MoveTracks{[1], 5}) and suppress click.
-	x, yStart := browserQueueRowPoint(dy, 1, 11)
-	stepBrowserQueueDragInput(g, dy, x, yStart, true)
+	x, yStart := browserQueueRowPoint(plTop, 1, 11)
+	stepBrowserQueueDragInput(g, plTop, x, yStart, true)
 	if !g.queueDrag.armed || g.queueDrag.active {
 		t.Fatalf("after press: armed=%v active=%v, want true, false", g.queueDrag.armed, g.queueDrag.active)
 	}
-	_, yEnd := browserQueueRowPoint(dy, 4, 17)
-	stepBrowserQueueDragInput(g, dy, x, yEnd, true)
+	_, yEnd := browserQueueRowPoint(plTop, 4, 17)
+	stepBrowserQueueDragInput(g, plTop, x, yEnd, true)
 	if !g.queueDrag.active || g.queueDrag.target != 5 {
 		t.Fatalf("during drag: active=%v target=%d, want true, 5", g.queueDrag.active, g.queueDrag.target)
 	}
@@ -389,7 +389,7 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	}
 	dragRedraws := g.browserCache.redraws
 
-	_, suppress := stepBrowserQueueDragInput(g, dy, x, yEnd, false)
+	_, suppress := stepBrowserQueueDragInput(g, plTop, x, yEnd, false)
 	if !suppress {
 		t.Fatal("release after browser queue drag should suppress click")
 	}
@@ -402,11 +402,11 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	}
 
 	// 2. Drag row 3 up above row 0 -> MoveTracks{[3], 0}.
-	_, yRow3 := browserQueueRowPoint(dy, 3, 11)
-	stepBrowserQueueDragInput(g, dy, x, yRow3, true)
-	_, yRow0Top := browserQueueRowPoint(dy, 0, 3)
-	stepBrowserQueueDragInput(g, dy, x, yRow0Top, true)
-	_, suppress = stepBrowserQueueDragInput(g, dy, x, yRow0Top, false)
+	_, yRow3 := browserQueueRowPoint(plTop, 3, 11)
+	stepBrowserQueueDragInput(g, plTop, x, yRow3, true)
+	_, yRow0Top := browserQueueRowPoint(plTop, 0, 3)
+	stepBrowserQueueDragInput(g, plTop, x, yRow0Top, true)
+	_, suppress = stepBrowserQueueDragInput(g, plTop, x, yRow0Top, false)
 	if !suppress {
 		t.Fatal("release after upward queue drag should suppress click")
 	}
@@ -419,36 +419,36 @@ func TestBrowserQueueDragReorderCancelAutoScrollAndRender(t *testing.T) {
 	}
 
 	// 3. No-op drop emits no command and suppresses click.
-	_, yRow2 := browserQueueRowPoint(dy, 2, 11)
-	stepBrowserQueueDragInput(g, dy, x, yRow2, true)
-	stepBrowserQueueDragInput(g, dy, x, yRow2+5, true)
-	_, suppress = stepBrowserQueueDragInput(g, dy, x, yRow2+5, false)
+	_, yRow2 := browserQueueRowPoint(plTop, 2, 11)
+	stepBrowserQueueDragInput(g, plTop, x, yRow2, true)
+	stepBrowserQueueDragInput(g, plTop, x, yRow2+5, true)
+	_, suppress = stepBrowserQueueDragInput(g, plTop, x, yRow2+5, false)
 	if !suppress || len(ctrl.sentCommands()) != 2 {
 		t.Fatalf("no-op queue drag: suppress=%v cmds=%d, want true, 2", suppress, len(ctrl.sentCommands()))
 	}
 
 	// 4. Escape cancels active drag and suppresses click on release.
-	stepBrowserQueueDragInput(g, dy, x, yRow2, true)
-	stepBrowserQueueDragInput(g, dy, x, yEnd, true)
+	stepBrowserQueueDragInput(g, plTop, x, yRow2, true)
+	stepBrowserQueueDragInput(g, plTop, x, yEnd, true)
 	if !g.cancelBrowserQueueDrag() {
 		t.Fatal("cancelBrowserQueueDrag = false, want true")
 	}
-	_, suppress = stepBrowserQueueDragInput(g, dy, x, yEnd, false)
+	_, suppress = stepBrowserQueueDragInput(g, plTop, x, yEnd, false)
 	if !suppress || len(ctrl.sentCommands()) != 2 {
 		t.Fatalf("canceled queue drag: suppress=%v cmds=%d, want true, 2", suppress, len(ctrl.sentCommands()))
 	}
 
 	// 5. Auto-scroll past bottom edge (>6 tracks) adjusts queueScroll and queueDragTarget.
 	g.queueScroll = 0
-	stepBrowserQueueDragInput(g, dy, x, yRow2, true)
-	yBelow := ResultListBounds.Max.Y + dy + 2
+	stepBrowserQueueDragInput(g, plTop, x, yRow2, true)
+	yBelow := ResultListBounds.Max.Y + plTop + 2
 	for i := 0; i < listDragFastScrollTicks; i++ {
-		stepBrowserQueueDragInput(g, dy, x, yBelow, true)
+		stepBrowserQueueDragInput(g, plTop, x, yBelow, true)
 	}
 	if g.queueScroll != 1 || g.queueDrag.target != 7 {
 		t.Fatalf("after bottom auto-scroll: queueScroll=%d target=%d, want 1, 7", g.queueScroll, g.queueDrag.target)
 	}
-	stepBrowserQueueDragInput(g, dy, x, yBelow, false)
+	stepBrowserQueueDragInput(g, plTop, x, yBelow, false)
 
 	g.Draw(screen)
 	if g.queueDrag.active || g.queueDrag.target != -1 || g.browserCache.dirty || g.browserCache.redraws <= dragRedraws {

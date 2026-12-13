@@ -67,7 +67,7 @@ func (g *Game) storeArtTextures(videoID string, b artwork.Bundle) {
 	if b.List != nil {
 		tex.list = ebiten.NewImageFromImage(b.List)
 	}
-	if b.NowPlaying != nil && (g.showArtModal && videoID == model.NormalizeTrackID(g.snap.Track.ID)) {
+	if b.NowPlaying != nil && (g.artModalOpen() && videoID == model.NormalizeTrackID(g.snap.Track.ID)) {
 		tex.nowPlaying = ebiten.NewImageFromImage(b.NowPlaying)
 	}
 	// Preserve un-uploaded NowPlaying CPU image if modal is not open yet.

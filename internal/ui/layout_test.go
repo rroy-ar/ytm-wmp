@@ -1,14 +1,17 @@
 package ui
 
 import (
+	"context"
 	"image"
 	"testing"
 
+	"github.com/rroy-ar/ytm-wmp/internal/catalog"
+	"github.com/rroy-ar/ytm-wmp/internal/model"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 )
 
 func TestLayoutIsFixedLogicalCanvas(t *testing.T) {
-	g := &Game{}
+	g := &Game{panels: defaultPanels()}
 	if width, height := g.Layout(1920, 1080); width != WindowWidth || height != WindowHeight {
 		t.Fatalf("Layout = %dx%d, want %dx%d", width, height, WindowWidth, WindowHeight)
 	}
@@ -88,15 +91,49 @@ func TestWidgetsStayInsideWindowAndDoNotOverlap(t *testing.T) {
 		}
 	}
 
-	browserArea := image.Rect(0, MainWindowHeight, WindowWidth, WindowHeight)
-	for i, widget := range browserWidgets {
-		if !widget.Bounds.In(browserArea) {
-			t.Errorf("browser widget %q bounds %v are outside browser panel %v", widget.ID, widget.Bounds, browserArea)
-		}
-		for j := i + 1; j < len(browserWidgets); j++ {
-			if widget.Bounds.Overlaps(browserWidgets[j].Bounds) {
-				t.Errorf("browser widgets %q and %q overlap", widget.ID, browserWidgets[j].ID)
+	assertNoOverlapIn := func(label string, area image.Rectangle, widgets []Widget) {
+		t.Helper()
+		for i, w := range widgets {
+			if !w.Bounds.In(area) {
+				t.Errorf("%s widget %q bounds %v outside %v", label, w.ID, w.Bounds, area)
+			}
+			for j := i + 1; j < len(widgets); j++ {
+				if w.Bounds.Overlaps(widgets[j].Bounds) {
+					t.Errorf("%s widgets %q (%v) and %q (%v) overlap", label, w.ID, w.Bounds, widgets[j].ID, widgets[j].Bounds)
+				}
 			}
 		}
 	}
+
+	g := NewGame(context.Background(), nil, newFakeController(), &fakeAudioLifecycle{})
+	defer g.Close()
+
+	// Playlist + EQ.
+	g.panels[panelEQ].visible = true
+	assertNoOverlapIn("playlist+eq", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+
+	// Browser mode (search).
+	g.bottom = bottomBrowser
+	assertNoOverlapIn("browser", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+
+	// Browser detail header mode.
+	g.detailStack = []detailFrame{{
+		detail: catalog.CollectionDetail{
+			Collection: catalog.Collection{ID: "UC1", Kind: catalog.CollectionArtist},
+			Albums:     []catalog.Collection{{ID: "MP1", Kind: catalog.CollectionAlbum}},
+		},
+	}}
+	assertNoOverlapIn("browser-detail", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+	g.detailStack = nil
+
+	// Browser queue tab.
+	g.activeTab = browserTabQueue
+	assertNoOverlapIn("browser-queue", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+
+	// Settings mode (idle and inline editing).
+	g.openSettings()
+	assertNoOverlapIn("settings", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+	g.startSettingsEdit(editTargetCacheDir, "/tmp/cache")
+	assertNoOverlapIn("settings-edit", image.Rect(0, 0, WindowWidth, g.canvasHeight()), g.activeWidgets())
+	_ = model.Track{}
 }

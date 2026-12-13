@@ -113,11 +113,9 @@ func (g *Game) initSettings() {
 func (g *Game) openSettings() {
 	g.queueDrag.clear()
 	g.plDrag.clear()
-	g.hidePL = false
-	g.shadePL = false
-	g.browserMode = true
-	g.showSettings = true
-	g.showArtModal = false
+	g.panels[panelPlaylist] = panelSlot{visible: true, shaded: false}
+	g.bottom = bottomSettings
+	g.modal = modalNone
 	g.plMenu = plMenuNone
 	g.focusedPanel = panelPlaylist
 	g.blurSearch()
@@ -435,7 +433,7 @@ func (g *Game) pasteSettingsEdit() {
 }
 
 func (g *Game) handleSettingsKeys() bool {
-	if !g.showSettings || g.editTarget == editTargetNone {
+	if !g.inSettings() || g.editTarget == editTargetNone {
 		return false
 	}
 	g.editField.HandleKeys(textKeyCallbacks{
@@ -537,64 +535,64 @@ func (g *Game) onSettingsClick(id string) bool {
 		g.recheckAllTools()
 		return true
 	case WidgetSettingsClose:
-		g.showSettings = false
+		g.bottom = bottomBrowser
 		g.editTarget = editTargetNone
 		return true
 	}
 	return false
 }
 
-func (g *Game) drawSettings(screen *ebiten.Image, dy int) {
+func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 	// 1. Skin section.
-	vector.DrawFilledRect(screen, 4, float32(130+dy), 267, 32, colSurfaceBg, false)
+	vector.DrawFilledRect(screen, 4, float32(14+topY), 267, 32, colSurfaceBg, false)
 	skinLabel := g.skinName
 	if skinLabel == "" {
 		skinLabel = "dev-skin"
 	}
-	ebitenutil.DebugPrintAt(screen, "SKIN: "+truncateRunes(skinLabel, 22), 8, 132+dy)
-	ebitenutil.DebugPrintAt(screen, truncateRunes(g.skinPath, 42), 8, 146+dy)
-	g.drawButtonRect(screen, offsetRect(SettingsSkinPickBounds, dy), WidgetSettingsSkinPick, "PICK")
-	g.drawButtonRect(screen, offsetRect(SettingsSkinDevBounds, dy), WidgetSettingsSkinDev, "DEV")
+	ebitenutil.DebugPrintAt(screen, "SKIN: "+truncateRunes(skinLabel, 22), 8, 16+topY)
+	ebitenutil.DebugPrintAt(screen, truncateRunes(g.skinPath, 42), 8, 30+topY)
+	g.drawButtonRect(screen, offsetRect(SettingsSkinPickBounds, topY), WidgetSettingsSkinPick, "PICK")
+	g.drawButtonRect(screen, offsetRect(SettingsSkinDevBounds, topY), WidgetSettingsSkinDev, "DEV")
 
 	// 2. Scale & Audio Buffer.
 	scaleLabel := "SCALE: " + formatScaleLabel(g.scale)
-	g.drawToggleButtonRect(screen, offsetRect(SettingsScaleBounds, dy), WidgetSettingsScale, scaleLabel, g.scale > 1.0)
+	g.drawToggleButtonRect(screen, offsetRect(SettingsScaleBounds, topY), WidgetSettingsScale, scaleLabel, g.scale > 1.0)
 	bufLabel := "BUFFER: DEFAULT"
 	if g.bufferMs > 0 {
 		bufLabel = fmt.Sprintf("BUFFER: %dms", g.bufferMs)
 	}
-	g.drawToggleButtonRect(screen, offsetRect(SettingsBufferBounds, dy), WidgetSettingsBuffer, bufLabel, g.bufferMs > 0)
+	g.drawToggleButtonRect(screen, offsetRect(SettingsBufferBounds, topY), WidgetSettingsBuffer, bufLabel, g.bufferMs > 0)
 
 	// 3. Artwork Cache.
-	vector.DrawFilledRect(screen, 4, float32(187+dy), 267, 51, colSurfaceBg, false)
+	vector.DrawFilledRect(screen, 4, float32(71+topY), 267, 51, colSurfaceBg, false)
 	dirText := g.cacheDir
 	if dirText == "" {
 		dirText = "(disabled)"
 	}
-	ebitenutil.DebugPrintAt(screen, "CACHE: "+truncateRunes(dirText, 27), 8, 189+dy)
+	ebitenutil.DebugPrintAt(screen, "CACHE: "+truncateRunes(dirText, 27), 8, 73+topY)
 	usedMB := float64(g.cacheBytes) / (1024 * 1024)
-	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("USED: %d files (%.1f MB)", g.cacheFiles, usedMB), 8, 203+dy)
-	g.drawButtonRect(screen, offsetRect(SettingsCacheEditBounds, dy), WidgetSettingsCacheEdit, "EDIT")
+	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("USED: %d files (%.1f MB)", g.cacheFiles, usedMB), 8, 87+topY)
+	g.drawButtonRect(screen, offsetRect(SettingsCacheEditBounds, topY), WidgetSettingsCacheEdit, "EDIT")
 	maxLabel := "MAX: UNLIM"
 	if g.cacheMaxMB > 0 {
 		maxLabel = fmt.Sprintf("MAX: %dMB", g.cacheMaxMB)
 	}
-	g.drawButtonRect(screen, offsetRect(SettingsCacheMaxBounds, dy), WidgetSettingsCacheMax, maxLabel)
-	g.drawButtonRect(screen, offsetRect(SettingsCachePruneBounds, dy), WidgetSettingsCachePrune, "PRUNE")
-	g.drawButtonRect(screen, offsetRect(SettingsCacheClearBounds, dy), WidgetSettingsCacheClear, "CLEAR")
+	g.drawButtonRect(screen, offsetRect(SettingsCacheMaxBounds, topY), WidgetSettingsCacheMax, maxLabel)
+	g.drawButtonRect(screen, offsetRect(SettingsCachePruneBounds, topY), WidgetSettingsCachePrune, "PRUNE")
+	g.drawButtonRect(screen, offsetRect(SettingsCacheClearBounds, topY), WidgetSettingsCacheClear, "CLEAR")
 
 	// 4. Dependencies (yt-dlp & ffmpeg).
-	g.drawToolStatusRow(screen, 240+dy, g.ytdlpStatus, offsetRect(SettingsYTDLPEditBounds, dy), WidgetSettingsYTDLPEdit, offsetRect(SettingsYTDLPClrBounds, dy), WidgetSettingsYTDLPClr)
-	g.drawToolStatusRow(screen, 277+dy, g.ffmpegStatus, offsetRect(SettingsFFmpegEditBounds, dy), WidgetSettingsFFmpegEdit, offsetRect(SettingsFFmpegClrBounds, dy), WidgetSettingsFFmpegClr)
+	g.drawToolStatusRow(screen, 124+topY, g.ytdlpStatus, offsetRect(SettingsYTDLPEditBounds, topY), WidgetSettingsYTDLPEdit, offsetRect(SettingsYTDLPClrBounds, topY), WidgetSettingsYTDLPClr)
+	g.drawToolStatusRow(screen, 161+topY, g.ffmpegStatus, offsetRect(SettingsFFmpegEditBounds, topY), WidgetSettingsFFmpegEdit, offsetRect(SettingsFFmpegClrBounds, topY), WidgetSettingsFFmpegClr)
 
 	// Inline path editor overlay when editing cache/yt-dlp/ffmpeg.
 	if g.editTarget != editTargetNone {
-		inRect := offsetRect(SettingsInlineInputBounds, dy)
+		inRect := offsetRect(SettingsInlineInputBounds, topY)
 		vector.DrawFilledRect(screen, 4, float32(inRect.Min.Y-2), 267, 21, colHeaderBg, false)
 		g.editField.Draw(screen, inRect, true, "", 24, (g.tick/20)%2 == 0)
-		g.drawButtonRect(screen, offsetRect(SettingsInlineApplyBounds, dy), WidgetSettingsInlineApply, "OK")
-		g.drawButtonRect(screen, offsetRect(SettingsInlinePasteBounds, dy), WidgetSettingsInlinePaste, "PST")
-		g.drawButtonRect(screen, offsetRect(SettingsInlineCancelBounds, dy), WidgetSettingsInlineCancel, "ESC")
+		g.drawButtonRect(screen, offsetRect(SettingsInlineApplyBounds, topY), WidgetSettingsInlineApply, "OK")
+		g.drawButtonRect(screen, offsetRect(SettingsInlinePasteBounds, topY), WidgetSettingsInlinePaste, "PST")
+		g.drawButtonRect(screen, offsetRect(SettingsInlineCancelBounds, topY), WidgetSettingsInlineCancel, "ESC")
 	}
 
 	// 5. Bottom actions.
@@ -602,8 +600,8 @@ func (g *Game) drawSettings(screen *ebiten.Image, dy int) {
 	if g.toolChecking() {
 		recheckLabel = "CHECKING..."
 	}
-	g.drawButtonRect(screen, offsetRect(SettingsRecheckBounds, dy), WidgetSettingsRecheck, recheckLabel)
-	g.drawButtonRect(screen, offsetRect(SettingsCloseBounds, dy), WidgetSettingsClose, "DONE")
+	g.drawButtonRect(screen, offsetRect(SettingsRecheckBounds, topY), WidgetSettingsRecheck, recheckLabel)
+	g.drawButtonRect(screen, offsetRect(SettingsCloseBounds, topY), WidgetSettingsClose, "DONE")
 }
 
 func (g *Game) drawToolStatusRow(screen *ebiten.Image, y int, st ToolStatus, editRect image.Rectangle, editID string, clrRect image.Rectangle, clrID string) {

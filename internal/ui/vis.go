@@ -123,7 +123,7 @@ func (g *Game) stepVisualizer(playing bool) {
 		g.resetVisRowCache()
 		g.visDirty = true
 	}
-	if g.windowMinimized || g.shadeMain {
+	if g.windowMinimized || g.mainShaded() {
 		return
 	}
 	if g.visTickCountdown > 0 {

@@ -368,8 +368,8 @@ func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 
 	// Shade Main -> 14 + 116 + 232 = 362.
 	g.onClick(WidgetMainShade)
-	if !g.shadeMain {
-		t.Fatal("expected shadeMain=true")
+	if !g.mainShaded() {
+		t.Fatal("expected mainShaded=true")
 	}
 	if _, h := g.Layout(0, 0); h != ShadeWindowHeight+EQWindowHeight+PlaylistHeight {
 		t.Fatalf("Main shaded height = %d, want %d", h, ShadeWindowHeight+EQWindowHeight+PlaylistHeight)
@@ -380,8 +380,8 @@ func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 
 	// Shade EQ -> 14 + 14 + 232 = 260.
 	g.onClick(WidgetEQShade)
-	if !g.shadeEQ {
-		t.Fatal("expected shadeEQ=true")
+	if !g.eqShaded() {
+		t.Fatal("expected eqShaded=true")
 	}
 	if _, h := g.Layout(0, 0); h != 2*ShadeWindowHeight+PlaylistHeight {
 		t.Fatalf("Main+EQ shaded height = %d, want %d", h, 2*ShadeWindowHeight+PlaylistHeight)
@@ -392,8 +392,8 @@ func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 
 	// Shade Playlist -> 14 + 14 + 14 = 42.
 	g.onClick(WidgetPlaylistShade)
-	if !g.shadePL {
-		t.Fatal("expected shadePL=true")
+	if !g.plShaded() {
+		t.Fatal("expected plShaded=true")
 	}
 	if _, h := g.Layout(0, 0); h != 3*ShadeWindowHeight {
 		t.Fatalf("all shaded height = %d, want %d", h, 3*ShadeWindowHeight)
@@ -422,8 +422,8 @@ func TestPhase6CShadeModeRackLayoutAndDrawing(t *testing.T) {
 
 	// Eject / focusSearch unshades PL so search is usable.
 	g.onClick(WidgetMainShadeEject)
-	if g.shadePL || !g.browserMode {
-		t.Fatalf("expected WidgetMainShadeEject to unshade PL and enter browserMode (shadePL=%v browserMode=%v)", g.shadePL, g.browserMode)
+	if g.plShaded() || !g.inBrowser() {
+		t.Fatalf("expected WidgetMainShadeEject to unshade PL and enter browserMode (plShaded=%v inBrowser=%v)", g.plShaded(), g.inBrowser())
 	}
 	if _, h := g.Layout(0, 0); h != 2*ShadeWindowHeight+BrowserHeight {
 		t.Fatalf("after unshade PL height = %d, want %d", h, 2*ShadeWindowHeight+BrowserHeight)
@@ -511,13 +511,13 @@ func TestPhase6CMainAndEQShadeControls(t *testing.T) {
 	t0 := time.Now()
 	g.handleTitlebarDoubleClick(image.Pt(40, 5), t0)
 	g.handleTitlebarDoubleClick(image.Pt(40, 5), t0.Add(100*time.Millisecond))
-	if g.shadeMain {
+	if g.mainShaded() {
 		t.Fatal("expected double-click on Main titlebar to unshade")
 	}
 	eqBarY := g.eqTop() + 5
 	g.handleTitlebarDoubleClick(image.Pt(20, eqBarY), t0.Add(300*time.Millisecond))
 	g.handleTitlebarDoubleClick(image.Pt(20, eqBarY), t0.Add(400*time.Millisecond))
-	if g.shadeEQ {
+	if g.eqShaded() {
 		t.Fatal("expected double-click on EQ titlebar to unshade")
 	}
 
@@ -542,7 +542,7 @@ func TestPhase6CMainAndEQShadeControls(t *testing.T) {
 	if err := g.Update(); err != nil {
 		t.Fatalf("Update(no-eqex) = %v", err)
 	}
-	g.shadeEQ = true
+	g.panels[panelEQ].shaded = true
 	g.Draw(ebiten.NewImage(WindowWidth, g.canvasHeight()))
 }
 
@@ -599,8 +599,8 @@ func TestPhase6CDoubleSizeButtonAndPersistence(t *testing.T) {
 
 	g2 := NewGame(context.Background(), nil, newFakeController(), &fakeAudioLifecycle{}, WithInitialConfig(loaded))
 	defer g2.Close()
-	if !g2.shadeMain || !g2.shadeEQ || !g2.shadePL || g2.scale != 2.0 {
-		t.Fatalf("restored state mismatch: main=%v eq=%v pl=%v scale=%v", g2.shadeMain, g2.shadeEQ, g2.shadePL, g2.scale)
+	if !g2.mainShaded() || !g2.eqShaded() || !g2.plShaded() || g2.scale != 2.0 {
+		t.Fatalf("restored state mismatch: main=%v eq=%v pl=%v scale=%v", g2.mainShaded(), g2.eqShaded(), g2.plShaded(), g2.scale)
 	}
 	if _, h := g2.Layout(0, 0); h != 3*ShadeWindowHeight {
 		t.Fatalf("restored shaded height = %d, want %d", h, 3*ShadeWindowHeight)

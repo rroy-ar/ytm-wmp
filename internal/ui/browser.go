@@ -81,8 +81,6 @@ type browserPanel struct {
 	queueScroll   int
 	queueDrag     listDragState
 
-	showArtModal bool
-
 	artPlaceholder     *ebiten.Image
 	artResults         chan artFetchResult
 	enrichResults      chan enrichFetchResult
@@ -165,11 +163,11 @@ func (g *Game) updateTextIME() {
 		g.editField.UpdateIMEFor(false, false, image.Rectangle{})
 		return
 	}
-	dy := g.browserDeltaY()
-	editingSettings := g.browserMode && !g.hidePL && g.showSettings && g.editTarget != editTargetNone
+	plTop := g.plTop()
+	editingSettings := g.showPL() && g.inSettings() && g.editTarget != editTargetNone
 	if editingSettings {
 		g.searchField.UpdateIMEFor(true, false, image.Rectangle{})
-		_, ended := g.editField.UpdateIMEFor(true, true, offsetRect(SettingsInlineInputBounds, dy))
+		_, ended := g.editField.UpdateIMEFor(true, true, offsetRect(SettingsInlineInputBounds, plTop))
 		if ended {
 			g.editTarget = editTargetNone
 		}
@@ -177,8 +175,8 @@ func (g *Game) updateTextIME() {
 	}
 	g.editField.UpdateIMEFor(true, false, image.Rectangle{})
 	g.syncSearchFieldFromQuery()
-	active := g.searchFocused && g.browserMode && !g.hidePL && !g.showSettings && len(g.detailStack) == 0 && g.activeTab != browserTabQueue
-	changed, ended := g.searchField.UpdateIMEFor(true, active, offsetRect(SearchInputBounds, dy))
+	active := g.searchFocused && g.showPL() && g.bottom == bottomBrowser && len(g.detailStack) == 0 && g.activeTab != browserTabQueue
+	changed, ended := g.searchField.UpdateIMEFor(true, active, offsetRect(SearchInputBounds, plTop))
 	if changed {
 		g.searchQuery = g.searchField.Text()
 		g.onSearchTextChanged()
@@ -202,7 +200,7 @@ func (g *Game) updateBrowser() {
 			g.maybeEnrichTrack(g.snap.Track)
 			g.requestArtwork(g.snap.Track)
 		}
-		if g.showArtModal {
+		if g.artModalOpen() {
 			g.ensureNowPlayingTexture(g.snap.Track)
 		}
 	} else {
@@ -225,11 +223,11 @@ func (g *Game) updateBrowser() {
 
 	g.drainArtwork()
 
-	if g.browserMode && !g.hidePL && !g.showSettings {
+	if g.showPL() && !g.plShaded() && g.bottom == bottomBrowser {
 		_, wheelY := ebiten.Wheel()
 		if wheelY != 0 {
 			cx, cy := ebiten.CursorPosition()
-			if image.Pt(cx, cy).In(offsetRect(ResultListBounds, g.browserDeltaY())) {
+			if image.Pt(cx, cy).In(offsetRect(ResultListBounds, g.plTop())) {
 				if wheelY > 0 {
 					g.scrollResults(-1)
 				} else {
@@ -300,10 +298,9 @@ func (g *Game) drainSearchResults() {
 }
 
 func (g *Game) focusSearch() {
-	g.hidePL = false
-	g.shadePL = false
-	g.browserMode = true
-	g.showSettings = false
+	g.panels[panelPlaylist] = panelSlot{visible: true, shaded: false}
+	g.bottom = bottomBrowser
+	g.modal = modalNone
 	g.plMenu = plMenuNone
 	g.focusedPanel = panelPlaylist
 	if g.activeTab == browserTabQueue {
@@ -311,7 +308,6 @@ func (g *Game) focusSearch() {
 	}
 	g.detailStack = nil
 	g.searchFocused = true
-	g.showArtModal = false
 	g.syncSearchFieldFromQuery()
 	g.syncWindowSize()
 }
@@ -448,7 +444,9 @@ func (g *Game) switchBrowserTab(tab browserTab) {
 		return
 	}
 	g.queueDrag.clear()
-	g.showSettings = false
+	if g.bottom == bottomSettings {
+		g.bottom = bottomBrowser
+	}
 	g.detailStack = nil
 	g.activeTab = tab
 	if tab == browserTabQueue {
@@ -476,8 +474,7 @@ func (g *Game) openCollection(col catalog.Collection) {
 }
 
 func (g *Game) closeCatalog() {
-	g.showSettings = false
-	g.browserMode = false
+	g.bottom = bottomPlaylist
 	g.blurSearch()
 	g.markConfigDirty()
 }
@@ -505,9 +502,9 @@ var browserWidgetTabs = map[string]browserTab{
 }
 
 func (g *Game) onBrowserClick(id string) bool {
-	if g.showArtModal {
+	if g.artModalOpen() {
 		if id == WidgetNowPlayingArt {
-			g.showArtModal = false
+			g.modal = modalNone
 		}
 		return true
 	}
@@ -517,7 +514,11 @@ func (g *Game) onBrowserClick(id string) bool {
 		g.focusSearch()
 		return true
 	case WidgetBrowserSettings:
-		g.showSettings = !g.showSettings
+		if g.bottom == bottomSettings {
+			g.bottom = bottomBrowser
+		} else {
+			g.bottom = bottomSettings
+		}
 		g.blurSearch()
 		return true
 	case WidgetBrowserModePL:
@@ -525,7 +526,7 @@ func (g *Game) onBrowserClick(id string) bool {
 		return true
 	}
 
-	if g.showSettings {
+	if g.inSettings() {
 		return g.onSettingsClick(id)
 	}
 
@@ -570,8 +571,10 @@ func (g *Game) onBrowserClick(id string) bool {
 	case WidgetSearchClear:
 		g.clearSearch()
 	case WidgetNowPlayingArt:
-		g.showArtModal = !g.showArtModal
-		if g.showArtModal {
+		if g.artModalOpen() {
+			g.modal = modalNone
+		} else {
+			g.modal = modalArt
 			g.ensureNowPlayingTexture(g.snap.Track)
 		}
 	case WidgetBrowserPlay:
@@ -612,8 +615,8 @@ func (g *Game) cancelBrowserQueueDrag() bool {
 	return false
 }
 
-func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) bool {
-	if g.showSettings || g.showArtModal || len(g.detailStack) > 0 || g.activeTab != browserTabQueue {
+func (g *Game) updateBrowserQueueDrag(topY, cy int, pressed, justPressed bool) bool {
+	if g.inSettings() || g.artModalOpen() || len(g.detailStack) > 0 || g.activeTab != browserTabQueue {
 		if !pressed {
 			g.queueDrag.canceled = false
 		}
@@ -632,8 +635,8 @@ func (g *Game) updateBrowserQueueDrag(dy, cy int, pressed, justPressed bool) boo
 	wasTarget := g.queueDrag.target
 	wasScroll := g.queueScroll
 	suppress := g.queueDrag.update(listDragParams{
-		listTop:       ResultListBounds.Min.Y + dy,
-		listBottom:    ResultListBounds.Max.Y + dy,
+		listTop:       ResultListBounds.Min.Y + topY,
+		listBottom:    ResultListBounds.Max.Y + topY,
 		rowHeight:     ResultRowHeight,
 		visibleRows:   VisibleResultRows,
 		scroll:        g.queueScroll,

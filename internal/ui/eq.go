@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"math"
 	"os"
-	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -55,8 +54,7 @@ type eqPanel struct {
 	eqPresetIdx int
 
 	eqPath      string
-	eqDirty     bool
-	eqSaveAt    time.Time
+	eqSaver     *store.DebouncedFileSaver
 	eqDragBand  int // -1 none, 0..9 band, 10 preamp
 	eqShadeDrag string
 }
@@ -71,6 +69,9 @@ func (g *Game) initEQ() {
 		g.eqBands[i] = 50
 	}
 	g.eqDragBand = -1
+	if g.eqPath != "" {
+		g.eqSaver = store.NewDebouncedFileSaver(g.eqPath, store.DefaultSaveDebounce, nil)
+	}
 	g.loadEQ()
 	g.applyEQ()
 }
@@ -112,22 +113,12 @@ func (g *Game) loadEQ() {
 }
 
 func (g *Game) markEQDirty() {
-	g.eqDirty = true
-	g.eqSaveAt = g.currentTime().Add(500 * time.Millisecond)
+	if g.eqSaver != nil {
+		g.eqSaver.MarkDirty()
+	}
 }
 
-func (g *Game) maybeSaveEQ() {
-	if !g.eqDirty || g.eqPath == "" || g.currentTime().Before(g.eqSaveAt) {
-		return
-	}
-	g.saveEQNow()
-}
-
-func (g *Game) saveEQNow() {
-	if !g.eqDirty || g.eqPath == "" {
-		return
-	}
-	g.eqDirty = false
+func (g *Game) marshalEQ() ([]byte, error) {
 	st := eqStateDisk{
 		Version: 1,
 		On:      g.eqOn,
@@ -135,13 +126,21 @@ func (g *Game) saveEQNow() {
 		Preamp:  g.eqPreamp,
 		Bands:   g.eqBands,
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
+	return json.MarshalIndent(st, "", "  ")
+}
+
+func (g *Game) maybeSaveEQ() {
+	if g.eqSaver == nil {
 		return
 	}
-	if err := store.AtomicWriteFile(g.eqPath, data); err != nil {
+	_ = g.eqSaver.MaybeFlush(g.marshalEQ)
+}
+
+func (g *Game) flushEQNow() {
+	if g.eqSaver == nil {
 		return
 	}
+	_ = g.eqSaver.Flush(g.marshalEQ)
 }
 
 func clampEQVal(v float64) float64 {
@@ -261,14 +260,14 @@ func (g *Game) updateEQDrag(topY, cy int, pressed bool) {
 func (g *Game) onEQClick(id string) bool {
 	switch id {
 	case WidgetEQShade:
-		g.shadeEQ = !g.shadeEQ
+		g.panels[panelEQ].shaded = !g.panels[panelEQ].shaded
 		g.eqDragBand = -1
 		g.eqShadeDrag = ""
 		g.syncWindowSize()
 		g.markConfigDirty()
 		return true
 	case WidgetEQClose:
-		g.showEQ = false
+		g.panels[panelEQ].visible = false
 		g.syncWindowSize()
 		g.markConfigDirty()
 		return true

@@ -41,6 +41,58 @@ const (
 	panelPlaylist
 )
 
+type panelSlot struct {
+	visible bool
+	shaded  bool
+}
+
+func defaultPanels() [3]panelSlot {
+	return [3]panelSlot{
+		panelMain:     {visible: true},
+		panelPlaylist: {visible: true},
+	}
+}
+
+type bottomMode uint8
+
+const (
+	bottomPlaylist bottomMode = iota
+	bottomBrowser
+	bottomSettings
+)
+
+type activeModal uint8
+
+const (
+	modalNone activeModal = iota
+	modalArt
+)
+
+type uiAction uint8
+
+const (
+	actionNone uiAction = iota
+	actionPrev
+	actionPlay
+	actionPause
+	actionTogglePlayPause
+	actionStop
+	actionNext
+	actionToggleShuffle
+	actionCycleRepeat
+	actionToggleAutoplay
+	actionToggleEQ
+	actionTogglePL
+	actionToggleMainShade
+	actionToggleTimeMode
+	actionCycleVis
+	actionToggleDoubleSize
+	actionToggleSettings
+	actionFocusSearch
+	actionOpenSkinPicker
+	actionQuit
+)
+
 // PlaybackController drives playback via commands, events, and atomic snapshots.
 type PlaybackController interface {
 	Run(ctx context.Context)
@@ -86,7 +138,7 @@ func WithInitialQuery(q string) GameOption {
 	return func(g *Game) {
 		g.searchQuery = strings.TrimSpace(q)
 		if g.searchQuery != "" {
-			g.browserMode = true
+			g.bottom = bottomBrowser
 		}
 	}
 }
@@ -194,13 +246,15 @@ func WithConfigPath(path string) GameOption {
 func WithInitialConfig(cfg store.Config) GameOption {
 	return func(g *Game) {
 		cfg = store.Sanitize(cfg)
-		g.showEQ = cfg.Windows[store.WindowEQ].Visible
-		g.hidePL = !cfg.Windows[store.WindowPlaylist].Visible
-		g.shadeMain = cfg.Windows[store.WindowMain].Shaded
-		g.shadeEQ = cfg.Windows[store.WindowEQ].Shaded
-		g.shadePL = cfg.Windows[store.WindowPlaylist].Shaded
+		g.panels[panelMain] = panelSlot{visible: true, shaded: cfg.Windows[store.WindowMain].Shaded}
+		g.panels[panelEQ] = panelSlot{visible: cfg.Windows[store.WindowEQ].Visible, shaded: cfg.Windows[store.WindowEQ].Shaded}
+		g.panels[panelPlaylist] = panelSlot{visible: cfg.Windows[store.WindowPlaylist].Visible, shaded: cfg.Windows[store.WindowPlaylist].Shaded}
 		if g.searchQuery == "" {
-			g.browserMode = cfg.BrowserMode
+			if cfg.BrowserMode {
+				g.bottom = bottomBrowser
+			} else {
+				g.bottom = bottomPlaylist
+			}
 			g.searchQuery = cfg.LastSearch
 		}
 		g.timeRemaining = cfg.TimeRemaining
@@ -259,13 +313,9 @@ type Game struct {
 	windowStatePoller func() (focused, minimized bool)
 	lastCanvasHeight  int
 
-	showEQ       bool
-	hidePL       bool
-	shadeMain    bool
-	shadeEQ      bool
-	shadePL      bool
-	browserMode  bool
-	showSettings bool
+	panels       [3]panelSlot
+	bottom       bottomMode
+	modal        activeModal
 	focusedPanel panelKind
 	titleClick   doubleClickTracker
 
@@ -315,6 +365,7 @@ func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink
 		sink:          sink,
 		skinLoadCh:    make(chan skinLoadResult, 1),
 		windowFocused: true,
+		panels:        defaultPanels(),
 		widgetBuf:     make([]Widget, 0, 64),
 	}
 	for _, opt := range opts {
@@ -349,28 +400,37 @@ func NewGame(parent context.Context, s *skin.Skin, ctrl PlaybackController, sink
 	return g
 }
 
+func (g *Game) showEQ() bool       { return g.panels[panelEQ].visible }
+func (g *Game) showPL() bool       { return g.panels[panelPlaylist].visible }
+func (g *Game) mainShaded() bool   { return g.panels[panelMain].shaded }
+func (g *Game) eqShaded() bool     { return g.panels[panelEQ].shaded }
+func (g *Game) plShaded() bool     { return g.panels[panelPlaylist].shaded }
+func (g *Game) inBrowser() bool    { return g.bottom != bottomPlaylist }
+func (g *Game) inSettings() bool   { return g.bottom == bottomSettings }
+func (g *Game) artModalOpen() bool { return g.modal == modalArt }
+
 func (g *Game) mainHeight() int {
-	if g.shadeMain {
+	if g.mainShaded() {
 		return ShadeWindowHeight
 	}
 	return MainWindowHeight
 }
 
 func (g *Game) eqHeight() int {
-	if !g.showEQ {
+	if !g.showEQ() {
 		return 0
 	}
-	if g.shadeEQ {
+	if g.eqShaded() {
 		return ShadeWindowHeight
 	}
 	return EQWindowHeight
 }
 
 func (g *Game) plHeight() int {
-	if g.hidePL {
+	if !g.showPL() {
 		return 0
 	}
-	if g.shadePL {
+	if g.plShaded() {
 		return ShadeWindowHeight
 	}
 	return PlaylistHeight
@@ -386,10 +446,6 @@ func (g *Game) eqTop() int {
 
 func (g *Game) plTop() int {
 	return g.mainHeight() + g.eqHeight()
-}
-
-func (g *Game) browserDeltaY() int {
-	return g.plTop() - MainWindowHeight
 }
 
 func (g *Game) syncWindowSize() {
@@ -418,24 +474,24 @@ func (g *Game) setTransientStatus(msg string) {
 
 func (g *Game) activeWidgets() []Widget {
 	widgets := g.widgetBuf[:0]
-	if g.shadeMain {
+	if g.mainShaded() {
 		widgets = append(widgets, mainShadeWidgets...)
 	} else {
 		widgets = append(widgets, mainWidgets...)
 		widgets = append(widgets, mainControlWidgets...)
 	}
-	if g.showEQ {
-		if g.shadeEQ {
+	if g.showEQ() {
+		if g.eqShaded() {
 			widgets = appendEQShadeWidgets(widgets, g.eqTop())
 		} else {
 			widgets = appendEQWidgets(widgets, g.eqTop())
 		}
 	}
-	if !g.hidePL {
+	if g.showPL() {
 		switch {
-		case g.shadePL:
+		case g.plShaded():
 			widgets = appendPlaylistShadeWidgets(widgets, g.plTop())
-		case g.browserMode:
+		case g.inBrowser():
 			widgets = g.appendBrowserWidgets(widgets, g.plTop())
 		default:
 			widgets = appendPlaylistWidgets(widgets, g.plTop(), g.plMenu)
@@ -495,26 +551,26 @@ func (g *Game) Update() error {
 	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || justPressed) {
 		g.windowFocused, g.windowMinimized = g.windowStatePoller()
 	}
-	dy := g.browserDeltaY()
+	plTop := g.plTop()
 	if justPressed {
 		pt := image.Pt(cursorX, cursorY)
 		g.updatePanelFocus(pt)
 		g.handleTitlebarDoubleClick(pt, now)
-		if g.searchFocused && !pt.In(offsetRect(SearchInputBounds, dy)) && !pt.In(EjectButtonBounds) {
+		if g.searchFocused && !pt.In(offsetRect(SearchInputBounds, plTop)) && !pt.In(EjectButtonBounds) {
 			g.searchFocused = false
 		}
-		if g.showArtModal && !pt.In(offsetRect(NowPlayingArtBounds, dy)) {
-			g.showArtModal = false
+		if g.artModalOpen() && !pt.In(offsetRect(NowPlayingArtBounds, plTop)) {
+			g.modal = modalNone
 		}
 	}
-	if !g.showArtModal && !g.showSettings && g.browserMode && !g.hidePL && !g.shadePL {
+	if !g.artModalOpen() && !g.inSettings() && g.inBrowser() && g.showPL() && !g.plShaded() {
 		pt := image.Pt(cursorX, cursorY)
 		if len(g.detailStack) == 0 && g.activeTab != browserTabQueue &&
 			(inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonMiddle) || inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight)) &&
-			pt.In(offsetRect(SearchInputBounds, dy)) {
+			pt.In(offsetRect(SearchInputBounds, plTop)) {
 			g.pasteSearch()
-		} else if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) && pt.In(offsetRect(ResultListBounds, dy)) {
-			rowIdx := (cursorY - (ResultListBounds.Min.Y + dy)) / ResultRowHeight
+		} else if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) && pt.In(offsetRect(ResultListBounds, plTop)) {
+			rowIdx := (cursorY - (ResultListBounds.Min.Y + plTop)) / ResultRowHeight
 			if rowIdx >= 0 && rowIdx < len(resultRowWidgets) {
 				g.onBrowserRowRightClick(rowIdx)
 			}
@@ -525,8 +581,8 @@ func (g *Game) Update() error {
 	clicked := g.pointer.Update(cursorX, cursorY, mousePressed, widgets)
 
 	g.updateMainSliders(cursorX, mousePressed)
-	if g.showEQ {
-		if g.shadeEQ {
+	if g.showEQ() {
+		if g.eqShaded() {
 			g.updateEQShadeDrag(cursorX, mousePressed)
 		} else {
 			g.ensureEQCache()
@@ -534,17 +590,17 @@ func (g *Game) Update() error {
 		}
 	}
 	suppressClick := false
-	if !g.hidePL && !g.shadePL {
-		if g.browserMode {
+	if g.showPL() && !g.plShaded() {
+		if g.inBrowser() {
 			g.plDrag.clear()
 			g.plDrag.canceled = false
 			g.ensureBrowserCache()
-			suppressClick = g.updateBrowserQueueDrag(dy, cursorY, mousePressed, justPressed)
+			suppressClick = g.updateBrowserQueueDrag(plTop, cursorY, mousePressed, justPressed)
 		} else {
 			g.queueDrag.clear()
 			g.queueDrag.canceled = false
 			g.ensurePlaylistCache()
-			suppressClick = g.updatePlaylist(g.plTop(), cursorX, cursorY, mousePressed, justPressed)
+			suppressClick = g.updatePlaylist(plTop, cursorX, cursorY, mousePressed, justPressed)
 		}
 	} else {
 		g.plDrag.clear()
@@ -565,7 +621,7 @@ func (g *Game) Update() error {
 	if !g.windowFocused {
 		marqueeDiv = marqueeStepFrames * 2
 	}
-	if !g.windowMinimized && !g.shadeMain && g.tick%marqueeDiv == 0 {
+	if !g.windowMinimized && !g.mainShaded() && g.tick%marqueeDiv == 0 {
 		g.marqueeStep++
 	}
 	g.stepVisualizer(g.snap.State == playback.StatePlaying)
@@ -583,16 +639,16 @@ func (g *Game) handleTitlebarDoubleClick(pt image.Point, now time.Time) {
 	panel := -1
 	switch {
 	case pt.Y >= 0 && pt.Y < ShadeWindowHeight:
-		if (!g.shadeMain && pt.X >= 0 && pt.X < 254) || (g.shadeMain && pt.X >= 0 && pt.X < 168) {
+		if (!g.mainShaded() && pt.X >= 0 && pt.X < 254) || (g.mainShaded() && pt.X >= 0 && pt.X < 168) {
 			panel = int(panelMain)
 		}
-	case g.showEQ && pt.Y >= g.eqTop() && pt.Y < g.eqTop()+ShadeWindowHeight:
-		if !g.shadeEQ && pt.X >= 0 && pt.X < 254 {
+	case g.showEQ() && pt.Y >= g.eqTop() && pt.Y < g.eqTop()+ShadeWindowHeight:
+		if !g.eqShaded() && pt.X >= 0 && pt.X < 254 {
 			panel = int(panelEQ)
-		} else if g.shadeEQ && ((pt.X >= 0 && pt.X < 61) || (pt.X > 158 && pt.X < 164) || (pt.X > 206 && pt.X < 254)) {
+		} else if g.eqShaded() && ((pt.X >= 0 && pt.X < 61) || (pt.X > 158 && pt.X < 164) || (pt.X > 206 && pt.X < 254)) {
 			panel = int(panelEQ)
 		}
-	case !g.hidePL && (!g.browserMode || g.shadePL) && pt.Y >= g.plTop() && pt.Y < g.plTop()+ShadeWindowHeight:
+	case g.showPL() && (!g.inBrowser() || g.plShaded()) && pt.Y >= g.plTop() && pt.Y < g.plTop()+ShadeWindowHeight:
 		if pt.X >= 0 && pt.X < 254 {
 			panel = int(panelPlaylist)
 		}
@@ -603,16 +659,15 @@ func (g *Game) handleTitlebarDoubleClick(pt image.Point, now time.Time) {
 	if !g.titleClick.Observe(panel, now) {
 		return
 	}
-	switch panelKind(panel) {
+	pKind := panelKind(panel)
+	g.panels[pKind].shaded = !g.panels[pKind].shaded
+	switch pKind {
 	case panelMain:
-		g.shadeMain = !g.shadeMain
 		g.dragSlider = ""
 	case panelEQ:
-		g.shadeEQ = !g.shadeEQ
 		g.eqDragBand = -1
 		g.eqShadeDrag = ""
 	case panelPlaylist:
-		g.shadePL = !g.shadePL
 		g.plMenu = plMenuNone
 	}
 	g.syncWindowSize()
@@ -623,9 +678,9 @@ func (g *Game) updatePanelFocus(pt image.Point) {
 	switch {
 	case pt.Y < g.mainHeight():
 		g.focusedPanel = panelMain
-	case g.showEQ && pt.Y < g.plTop():
+	case g.showEQ() && pt.Y < g.plTop():
 		g.focusedPanel = panelEQ
-	case !g.hidePL:
+	case g.showPL():
 		g.focusedPanel = panelPlaylist
 	default:
 		g.focusedPanel = panelMain
@@ -692,13 +747,13 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	if g.view == nil {
 		ebitenutil.DebugPrintAt(screen, "skin view not ready", 8, 8)
 	} else {
-		if g.shadeMain {
+		if g.mainShaded() {
 			g.drawMainShade(screen)
 		} else {
 			g.drawMainWindow(screen)
 		}
-		if g.showEQ {
-			if g.shadeEQ {
+		if g.showEQ() {
+			if g.eqShaded() {
 				g.drawEQShade(screen, g.eqTop())
 			} else {
 				g.drawEQ(screen, g.eqTop())
@@ -706,11 +761,11 @@ func (g *Game) Draw(screen *ebiten.Image) {
 		}
 	}
 
-	if !g.hidePL {
+	if g.showPL() {
 		switch {
-		case g.shadePL && g.view != nil:
+		case g.plShaded() && g.view != nil:
 			g.drawPlaylistShade(screen, g.plTop())
-		case g.browserMode || g.view == nil:
+		case g.inBrowser() || g.view == nil:
 			g.drawBrowser(screen)
 		default:
 			g.drawPlaylist(screen, g.plTop())
@@ -829,14 +884,14 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 	eqName := toggleSprite(
 		skin.MainEQButton, skin.MainEQButtonDepressed,
 		skin.MainEQButtonSelected, skin.MainEQButtonDepressedSelected,
-		g.showEQ, g.pointer.Active() == WidgetMainEQ && g.pointer.Pressed(),
+		g.showEQ(), g.pointer.Active() == WidgetMainEQ && g.pointer.Pressed(),
 	)
 	g.drawSprite(screen, eqName, MainEQToggleBounds.Min)
 
 	plName := toggleSprite(
 		skin.MainPlaylistButton, skin.MainPlaylistButtonDepressed,
 		skin.MainPlaylistButtonSelected, skin.MainPlaylistButtonDepressedSelect,
-		!g.hidePL, g.pointer.Active() == WidgetMainPL && g.pointer.Pressed(),
+		g.showPL(), g.pointer.Active() == WidgetMainPL && g.pointer.Pressed(),
 	)
 	g.drawSprite(screen, plName, MainPLToggleBounds.Min)
 
@@ -1068,7 +1123,7 @@ func (g *Game) Layout(_, _ int) (int, int) {
 // them to stop, flushes EQ state, then releases the audio device.
 func (g *Game) Close() {
 	g.closeOnce.Do(func() {
-		g.saveEQNow()
+		g.flushEQNow()
 		g.flushConfigNow()
 		if g.searcher != nil {
 			g.searcher.Close()
@@ -1103,6 +1158,121 @@ func (g *Game) Close() {
 	})
 }
 
+var widgetActions = map[string]uiAction{
+	WidgetMainShade:      actionToggleMainShade,
+	WidgetMainDoubleSize: actionToggleDoubleSize,
+	WidgetMainClose:      actionQuit,
+	WidgetMainTime:       actionToggleTimeMode,
+	WidgetMainVis:        actionCycleVis,
+	WidgetMainEQ:         actionToggleEQ,
+	WidgetMainPL:         actionTogglePL,
+	WidgetMainSkin:       actionOpenSkinPicker,
+	WidgetMainShadeEject: actionFocusSearch,
+	WidgetPrevious:       actionPrev,
+	WidgetMainShadePrev:  actionPrev,
+	WidgetPlay:           actionPlay,
+	WidgetMainShadePlay:  actionPlay,
+	WidgetPause:          actionPause,
+	WidgetMainShadePause: actionPause,
+	WidgetStop:           actionStop,
+	WidgetMainShadeStop:  actionStop,
+	WidgetNext:           actionNext,
+	WidgetMainShadeNext:  actionNext,
+	WidgetMainShuffle:    actionToggleShuffle,
+	WidgetMainRepeat:     actionCycleRepeat,
+}
+
+func (g *Game) dispatchAction(a uiAction) {
+	switch a {
+	case actionToggleMainShade:
+		g.panels[panelMain].shaded = !g.panels[panelMain].shaded
+		g.dragSlider = ""
+		g.syncWindowSize()
+		g.markConfigDirty()
+	case actionToggleDoubleSize:
+		g.toggleDoubleSize()
+	case actionQuit:
+		g.quitRequested = true
+	case actionToggleTimeMode:
+		g.timeRemaining = !g.timeRemaining
+		g.markConfigDirty()
+	case actionCycleVis:
+		g.cycleVisMode()
+	case actionToggleEQ:
+		g.panels[panelEQ].visible = !g.panels[panelEQ].visible
+		g.syncWindowSize()
+		g.markConfigDirty()
+	case actionTogglePL:
+		g.panels[panelPlaylist].visible = !g.panels[panelPlaylist].visible
+		g.plMenu = plMenuNone
+		g.syncWindowSize()
+		g.markConfigDirty()
+	case actionToggleSettings:
+		if g.inSettings() {
+			g.bottom = bottomBrowser
+		} else {
+			g.openSettings()
+		}
+	case actionFocusSearch:
+		g.focusSearch()
+	case actionOpenSkinPicker:
+		g.clearError()
+		g.openSkinPicker()
+	case actionPrev:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.Prev{})
+		}
+	case actionPlay:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.Play{})
+		}
+	case actionPause:
+		if g.ctrl != nil {
+			g.ctrl.Send(playback.Pause{})
+		}
+	case actionTogglePlayPause:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.TogglePlayPause{})
+		}
+	case actionStop:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.Stop{})
+		}
+	case actionNext:
+		if g.ctrl != nil {
+			g.clearError()
+			g.ctrl.Send(playback.Next{})
+		}
+	case actionToggleShuffle:
+		if g.ctrl != nil {
+			next := !g.snap.Shuffle
+			g.ctrl.Send(playback.SetShuffle{Enabled: next})
+			g.markConfigDirty()
+			if next {
+				g.setTransientStatus("SHUFFLE: ON")
+			} else {
+				g.setTransientStatus("SHUFFLE: OFF")
+			}
+		}
+	case actionCycleRepeat:
+		if g.ctrl != nil {
+			next := (g.snap.Repeat + 1) % 3
+			g.ctrl.Send(playback.SetRepeat{Mode: next})
+			g.markConfigDirty()
+			g.setTransientStatus("REPEAT: " + strings.ToUpper(next.String()))
+		}
+	case actionToggleAutoplay:
+		if g.ctrl != nil {
+			g.ctrl.Send(playback.SetAutoplay{Enabled: !g.snap.Autoplay})
+			g.markConfigDirty()
+		}
+	}
+}
+
 func (g *Game) onClick(id string) {
 	defer g.markDirty(dirtyAll)
 	if g.onToastClick(id) {
@@ -1117,79 +1287,9 @@ func (g *Game) onClick(id string) {
 	if g.onBrowserClick(id) {
 		return
 	}
-	switch id {
-	case WidgetMainShade:
-		g.shadeMain = !g.shadeMain
-		g.dragSlider = ""
-		g.syncWindowSize()
-		g.markConfigDirty()
-		return
-	case WidgetMainDoubleSize:
-		g.toggleDoubleSize()
-		return
-	case WidgetMainClose:
-		g.quitRequested = true
-		return
-	case WidgetMainTime:
-		g.timeRemaining = !g.timeRemaining
-		g.markConfigDirty()
-		return
-	case WidgetMainVis:
-		g.cycleVisMode()
-		return
-	case WidgetMainEQ:
-		g.showEQ = !g.showEQ
-		g.syncWindowSize()
-		g.markConfigDirty()
-		return
-	case WidgetMainPL:
-		g.hidePL = !g.hidePL
-		g.plMenu = plMenuNone
-		g.syncWindowSize()
-		g.markConfigDirty()
-		return
-	case WidgetMainSkin:
-		g.clearError()
-		g.openSkinPicker()
-		return
-	case WidgetMainShadeEject:
-		g.focusSearch()
-		return
-	}
-
-	if g.ctrl == nil {
-		return
-	}
-	slog.Debug("ui button clicked", "widget", id)
-	switch id {
-	case WidgetPrevious, WidgetMainShadePrev:
-		g.clearError()
-		g.ctrl.Send(playback.Prev{})
-	case WidgetPlay, WidgetMainShadePlay:
-		g.clearError()
-		g.ctrl.Send(playback.Play{})
-	case WidgetPause, WidgetMainShadePause:
-		g.ctrl.Send(playback.Pause{})
-	case WidgetStop, WidgetMainShadeStop:
-		g.clearError()
-		g.ctrl.Send(playback.Stop{})
-	case WidgetNext, WidgetMainShadeNext:
-		g.clearError()
-		g.ctrl.Send(playback.Next{})
-	case WidgetMainShuffle:
-		next := !g.snap.Shuffle
-		g.ctrl.Send(playback.SetShuffle{Enabled: next})
-		g.markConfigDirty()
-		if next {
-			g.setTransientStatus("SHUFFLE: ON")
-		} else {
-			g.setTransientStatus("SHUFFLE: OFF")
-		}
-	case WidgetMainRepeat:
-		next := (g.snap.Repeat + 1) % 3
-		g.ctrl.Send(playback.SetRepeat{Mode: next})
-		g.markConfigDirty()
-		g.setTransientStatus("REPEAT: " + strings.ToUpper(next.String()))
+	if act, ok := widgetActions[id]; ok {
+		slog.Debug("ui action", "widget", id)
+		g.dispatchAction(act)
 	}
 }
 
@@ -1198,15 +1298,11 @@ func (g *Game) handleKeys() {
 		return
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF2) {
-		if g.showSettings {
-			g.showSettings = false
-		} else {
-			g.openSettings()
-		}
+		g.dispatchAction(actionToggleSettings)
 		return
 	}
-	if !g.showArtModal && isPasteJustPressed() {
-		if g.focusedPanel == panelPlaylist && !g.browserMode && !g.hidePL && !g.shadePL && !g.searchFocused {
+	if !g.artModalOpen() && isPasteJustPressed() {
+		if g.focusedPanel == panelPlaylist && !g.inBrowser() && g.showPL() && !g.plShaded() && !g.searchFocused {
 			g.importM3UFromClipboard()
 			return
 		}
@@ -1214,7 +1310,7 @@ func (g *Game) handleKeys() {
 		return
 	}
 	if !g.searchFocused && inpututil.IsKeyJustPressed(ebiten.KeySlash) {
-		g.focusSearch()
+		g.dispatchAction(actionFocusSearch)
 		return
 	}
 	if g.searchFocused {
@@ -1222,17 +1318,17 @@ func (g *Game) handleKeys() {
 		return
 	}
 	if isCtrlOrMetaPressed() && inpututil.IsKeyJustPressed(ebiten.KeyD) {
-		g.toggleDoubleSize()
+		g.dispatchAction(actionToggleDoubleSize)
 		return
 	}
-	if g.showArtModal && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-		g.showArtModal = false
+	if g.artModalOpen() && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		g.modal = modalNone
 		return
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) && g.dismissActiveToast() {
 		return
 	}
-	if g.browserMode && !g.hidePL && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+	if g.inBrowser() && g.showPL() && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
 		if g.cancelBrowserQueueDrag() {
 			return
 		}
@@ -1247,44 +1343,22 @@ func (g *Game) handleKeys() {
 	snap := g.snap
 
 	if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
-		slog.Debug("ui key", "key", "space", "state", snap.State.String())
-		switch snap.State {
-		case playback.StatePlaying:
-			g.ctrl.Send(playback.Pause{})
-		case playback.StatePaused:
-			g.ctrl.Send(playback.Resume{})
-		default:
-			g.clearError()
-			g.ctrl.Send(playback.Play{})
-		}
+		g.dispatchAction(actionTogglePlayPause)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyS) {
-		slog.Debug("ui key", "key", "s")
-		g.clearError()
-		g.ctrl.Send(playback.Stop{})
+		g.dispatchAction(actionStop)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyZ) {
-		slog.Debug("ui key", "key", "z")
-		g.clearError()
-		g.ctrl.Send(playback.Prev{})
+		g.dispatchAction(actionPrev)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyB) {
-		slog.Debug("ui key", "key", "b")
-		g.clearError()
-		g.ctrl.Send(playback.Next{})
+		g.dispatchAction(actionNext)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyLeft) {
-		target := snap.Position - seekStep
-		if target < 0 {
-			target = 0
-		}
-		slog.Debug("ui key", "key", "left", "seek", target)
-		g.ctrl.Send(playback.Seek{Position: target})
+		g.ctrl.Send(playback.SeekRelative{Delta: -seekStep})
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyRight) {
-		target := snap.Position + seekStep
-		slog.Debug("ui key", "key", "right", "seek", target)
-		g.ctrl.Send(playback.Seek{Position: target})
+		g.ctrl.Send(playback.SeekRelative{Delta: seekStep})
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyUp) {
 		g.ctrl.Send(playback.SetVolume{Volume: snap.Volume + volumeStep})
@@ -1293,27 +1367,19 @@ func (g *Game) handleKeys() {
 		g.ctrl.Send(playback.SetVolume{Volume: snap.Volume - volumeStep})
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
-		next := (snap.Repeat + 1) % 3
-		g.ctrl.Send(playback.SetRepeat{Mode: next})
-		g.markConfigDirty()
+		g.dispatchAction(actionCycleRepeat)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyH) {
-		g.ctrl.Send(playback.SetShuffle{Enabled: !snap.Shuffle})
-		g.markConfigDirty()
+		g.dispatchAction(actionToggleShuffle)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyA) {
-		g.ctrl.Send(playback.SetAutoplay{Enabled: !snap.Autoplay})
-		g.markConfigDirty()
+		g.dispatchAction(actionToggleAutoplay)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyE) {
-		g.showEQ = !g.showEQ
-		g.syncWindowSize()
-		g.markConfigDirty()
+		g.dispatchAction(actionToggleEQ)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
-		g.hidePL = !g.hidePL
-		g.syncWindowSize()
-		g.markConfigDirty()
+		g.dispatchAction(actionTogglePL)
 	}
 }
 
@@ -1426,12 +1492,12 @@ func (g *Game) currentConfig() store.Config {
 		BufferMs:      g.bufferMs,
 		CacheDir:      g.cacheDir,
 		CacheMaxMB:    g.cacheMaxMB,
-		BrowserMode:   g.browserMode,
+		BrowserMode:   g.inBrowser(),
 		TimeRemaining: g.timeRemaining,
 		Windows: map[string]store.WindowState{
-			store.WindowMain:     {Visible: true, Shaded: g.shadeMain},
-			store.WindowEQ:       {Visible: g.showEQ, Shaded: g.shadeEQ},
-			store.WindowPlaylist: {Visible: !g.hidePL, Shaded: g.shadePL},
+			store.WindowMain:     {Visible: true, Shaded: g.mainShaded()},
+			store.WindowEQ:       {Visible: g.showEQ(), Shaded: g.eqShaded()},
+			store.WindowPlaylist: {Visible: g.showPL(), Shaded: g.plShaded()},
 		},
 		Queue:      store.TrackRefsFromModel(snap.Queue),
 		QueueIndex: snap.Index,
@@ -1593,7 +1659,7 @@ func (g *Game) drawDebug(screen *ebiten.Image) {
 	cyan := color.RGBA{R: 0x00, G: 0xff, B: 0xff, A: 0xff}
 	magenta := color.RGBA{R: 0xff, G: 0x00, B: 0xff, A: 0xff}
 
-	if g.shadeMain {
+	if g.mainShaded() {
 		vector.StrokeRect(screen, 0.5, 0.5, MainWindowWidth-1, ShadeWindowHeight-1, 1, cyan, false)
 	} else {
 		for _, p := range mainPlacements {
@@ -1620,7 +1686,7 @@ func (g *Game) drawDebug(screen *ebiten.Image) {
 	// Keep the report to six short lines: the built-in debug font does not
 	// wrap, and the window is only 275 logical pixels wide.
 	var report strings.Builder
-	fmt.Fprintf(&report, "FPS %.0f TPS %.0f state=%s eq=%v pl=%v\n", ebiten.ActualFPS(), ebiten.ActualTPS(), snap.State, g.showEQ, !g.hidePL)
+	fmt.Fprintf(&report, "FPS %.0f TPS %.0f state=%s eq=%v pl=%v\n", ebiten.ActualFPS(), ebiten.ActualTPS(), snap.State, g.showEQ(), g.showPL())
 	fmt.Fprintf(&report, "q=%d/%d pos=%s/%s vol=%.0f%%\n", snap.Index+1, len(snap.Queue), snap.Position.Round(time.Second), snap.Duration.Round(time.Second), snap.Volume*100)
 	fmt.Fprintf(&report, "shuf=%v rep=%s auto=%v id=%s\n", snap.Shuffle, snap.Repeat, snap.Autoplay, snap.Track.ID)
 	fmt.Fprintf(&report, "skin=%s miss=%d\n", truncateRunes(g.skinName, 18), missingCount)

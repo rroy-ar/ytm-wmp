@@ -179,48 +179,50 @@ var (
 	MainRepeatBounds     = image.Rect(210, 89, 238, 104)
 	MainSkinBounds       = image.Rect(252, 90, 266, 104)
 
-	NowPlayingArtBounds    = image.Rect(6, 130, 28, 152)
-	BrowserSettingsBounds  = image.Rect(194, 117, 226, 128)
-	BrowserModePLBounds    = image.Rect(228, 117, 272, 128)
-	BrowserTabSongsBounds  = image.Rect(6, 155, 56, 169)
-	BrowserTabPLBounds     = image.Rect(58, 155, 112, 169)
-	BrowserTabAlbumsBounds = image.Rect(114, 155, 166, 169)
-	BrowserTabArtistBounds = image.Rect(168, 155, 222, 169)
-	BrowserTabQueueBounds  = image.Rect(224, 155, 269, 169)
-	SearchInputBounds      = image.Rect(6, 171, 198, 187)
-	SearchSubmitBounds     = image.Rect(200, 171, 234, 187)
-	SearchClearBounds      = image.Rect(236, 171, 269, 187)
-	DetailBackBounds       = image.Rect(6, 171, 48, 187)
-	DetailModeBounds       = image.Rect(216, 171, 269, 187)
-	QueueMoveUpBounds      = image.Rect(160, 171, 182, 187)
-	QueueMoveDownBounds    = image.Rect(184, 171, 206, 187)
-	QueueRemoveBounds      = image.Rect(208, 171, 237, 187)
-	QueueClearBounds       = image.Rect(239, 171, 269, 187)
-	ResultListBounds       = image.Rect(6, 189, 269, 321)
-	BrowserPlayBounds      = image.Rect(6, 326, 40, 344)
-	BrowserQueueBounds     = image.Rect(43, 326, 83, 344)
-	BrowserImportAllBounds = image.Rect(86, 326, 132, 344)
-	BrowserAutoplayBounds  = image.Rect(135, 326, 185, 344)
-	ArtModalBounds         = image.Rect(38, 124, 238, 324)
+	// Browser & Settings panel bounds use panel-local Y coordinates (0..232),
+	// translated by g.plTop() for screen hit-testing or 0 for cached rendering.
+	NowPlayingArtBounds    = image.Rect(6, 14, 28, 36)
+	BrowserSettingsBounds  = image.Rect(194, 1, 226, 12)
+	BrowserModePLBounds    = image.Rect(228, 1, 272, 12)
+	BrowserTabSongsBounds  = image.Rect(6, 39, 56, 53)
+	BrowserTabPLBounds     = image.Rect(58, 39, 112, 53)
+	BrowserTabAlbumsBounds = image.Rect(114, 39, 166, 53)
+	BrowserTabArtistBounds = image.Rect(168, 39, 222, 53)
+	BrowserTabQueueBounds  = image.Rect(224, 39, 269, 53)
+	SearchInputBounds      = image.Rect(6, 55, 198, 71)
+	SearchSubmitBounds     = image.Rect(200, 55, 234, 71)
+	SearchClearBounds      = image.Rect(236, 55, 269, 71)
+	DetailBackBounds       = image.Rect(6, 55, 48, 71)
+	DetailModeBounds       = image.Rect(216, 55, 269, 71)
+	QueueMoveUpBounds      = image.Rect(160, 55, 182, 71)
+	QueueMoveDownBounds    = image.Rect(184, 55, 206, 71)
+	QueueRemoveBounds      = image.Rect(208, 55, 237, 71)
+	QueueClearBounds       = image.Rect(239, 55, 269, 71)
+	ResultListBounds       = image.Rect(6, 73, 269, 205)
+	BrowserPlayBounds      = image.Rect(6, 210, 40, 228)
+	BrowserQueueBounds     = image.Rect(43, 210, 83, 228)
+	BrowserImportAllBounds = image.Rect(86, 210, 132, 228)
+	BrowserAutoplayBounds  = image.Rect(135, 210, 185, 228)
+	ArtModalBounds         = image.Rect(38, 8, 238, 208)
 
-	SettingsSkinPickBounds     = image.Rect(190, 132, 230, 147)
-	SettingsSkinDevBounds      = image.Rect(233, 132, 269, 147)
-	SettingsScaleBounds        = image.Rect(6, 166, 126, 183)
-	SettingsBufferBounds       = image.Rect(132, 166, 269, 183)
-	SettingsCacheEditBounds    = image.Rect(228, 189, 269, 204)
-	SettingsCacheMaxBounds     = image.Rect(6, 219, 120, 236)
-	SettingsCachePruneBounds   = image.Rect(124, 219, 194, 236)
-	SettingsCacheClearBounds   = image.Rect(198, 219, 269, 236)
-	SettingsYTDLPEditBounds    = image.Rect(192, 242, 232, 257)
-	SettingsYTDLPClrBounds     = image.Rect(235, 242, 269, 257)
-	SettingsFFmpegEditBounds   = image.Rect(192, 279, 232, 294)
-	SettingsFFmpegClrBounds    = image.Rect(235, 279, 269, 294)
-	SettingsRecheckBounds      = image.Rect(6, 322, 118, 342)
-	SettingsCloseBounds        = image.Rect(210, 322, 269, 342)
-	SettingsInlineInputBounds  = image.Rect(6, 298, 164, 315)
-	SettingsInlineApplyBounds  = image.Rect(166, 298, 202, 315)
-	SettingsInlinePasteBounds  = image.Rect(204, 298, 240, 315)
-	SettingsInlineCancelBounds = image.Rect(242, 298, 269, 315)
+	SettingsSkinPickBounds     = image.Rect(190, 16, 230, 31)
+	SettingsSkinDevBounds      = image.Rect(233, 16, 269, 31)
+	SettingsScaleBounds        = image.Rect(6, 50, 126, 67)
+	SettingsBufferBounds       = image.Rect(132, 50, 269, 67)
+	SettingsCacheEditBounds    = image.Rect(228, 73, 269, 88)
+	SettingsCacheMaxBounds     = image.Rect(6, 103, 120, 120)
+	SettingsCachePruneBounds   = image.Rect(124, 103, 194, 120)
+	SettingsCacheClearBounds   = image.Rect(198, 103, 269, 120)
+	SettingsYTDLPEditBounds    = image.Rect(192, 126, 232, 141)
+	SettingsYTDLPClrBounds     = image.Rect(235, 126, 269, 141)
+	SettingsFFmpegEditBounds   = image.Rect(192, 163, 232, 178)
+	SettingsFFmpegClrBounds    = image.Rect(235, 163, 269, 178)
+	SettingsRecheckBounds      = image.Rect(6, 206, 118, 226)
+	SettingsCloseBounds        = image.Rect(210, 206, 269, 226)
+	SettingsInlineInputBounds  = image.Rect(6, 182, 164, 199)
+	SettingsInlineApplyBounds  = image.Rect(166, 182, 202, 199)
+	SettingsInlinePasteBounds  = image.Rect(204, 182, 240, 199)
+	SettingsInlineCancelBounds = image.Rect(242, 182, 269, 199)
 )
 
 // placement is a sprite name and its destination in logical coordinates.
@@ -294,31 +296,6 @@ func resultRowBounds(row int) image.Rectangle {
 	return image.Rect(ResultListBounds.Min.X, y, ResultListBounds.Max.X, y+ResultRowHeight)
 }
 
-var browserWidgets = []Widget{
-	{ID: WidgetNowPlayingArt, Bounds: NowPlayingArtBounds},
-	{ID: WidgetBrowserSettings, Bounds: BrowserSettingsBounds},
-	{ID: WidgetBrowserTabSongs, Bounds: BrowserTabSongsBounds},
-	{ID: WidgetBrowserTabPlaylist, Bounds: BrowserTabPLBounds},
-	{ID: WidgetBrowserTabAlbums, Bounds: BrowserTabAlbumsBounds},
-	{ID: WidgetBrowserTabArtists, Bounds: BrowserTabArtistBounds},
-	{ID: WidgetBrowserTabQueue, Bounds: BrowserTabQueueBounds},
-	{ID: WidgetSearchInput, Bounds: SearchInputBounds},
-	{ID: WidgetSearchSubmit, Bounds: SearchSubmitBounds},
-	{ID: WidgetSearchClear, Bounds: SearchClearBounds},
-	{ID: WidgetResultRow0, Bounds: resultRowBounds(0)},
-	{ID: WidgetResultRow1, Bounds: resultRowBounds(1)},
-	{ID: WidgetResultRow2, Bounds: resultRowBounds(2)},
-	{ID: WidgetResultRow3, Bounds: resultRowBounds(3)},
-	{ID: WidgetResultRow4, Bounds: resultRowBounds(4)},
-	{ID: WidgetResultRow5, Bounds: resultRowBounds(5)},
-	{ID: WidgetBrowserPlay, Bounds: BrowserPlayBounds},
-	{ID: WidgetBrowserQueue, Bounds: BrowserQueueBounds},
-	{ID: WidgetBrowserImportAll, Bounds: BrowserImportAllBounds},
-	{ID: WidgetBrowserAutoplay, Bounds: BrowserAutoplayBounds},
-}
-
-var allWidgets = append(append([]Widget(nil), mainWidgets...), browserWidgets...)
-
 func offsetRect(r image.Rectangle, dy int) image.Rectangle {
 	if dy == 0 {
 		return r
@@ -326,59 +303,58 @@ func offsetRect(r image.Rectangle, dy int) image.Rectangle {
 	return r.Add(image.Pt(0, dy))
 }
 
-func (g *Game) appendBrowserWidgets(dst []Widget, plTop int) []Widget {
-	dy := plTop - MainWindowHeight
+func (g *Game) appendBrowserWidgets(dst []Widget, topY int) []Widget {
 	dst = append(dst,
-		Widget{ID: WidgetBrowserSettings, Bounds: offsetRect(BrowserSettingsBounds, dy)},
-		Widget{ID: WidgetBrowserModePL, Bounds: offsetRect(BrowserModePLBounds, dy)},
+		Widget{ID: WidgetBrowserSettings, Bounds: offsetRect(BrowserSettingsBounds, topY)},
+		Widget{ID: WidgetBrowserModePL, Bounds: offsetRect(BrowserModePLBounds, topY)},
 	)
-	if g.showSettings {
-		return appendSettingsWidgets(dst, dy, g.editTarget != editTargetNone)
+	if g.inSettings() {
+		return appendSettingsWidgets(dst, topY, g.editTarget != editTargetNone)
 	}
 
 	dst = append(dst,
-		Widget{ID: WidgetNowPlayingArt, Bounds: offsetRect(NowPlayingArtBounds, dy)},
-		Widget{ID: WidgetBrowserTabSongs, Bounds: offsetRect(BrowserTabSongsBounds, dy)},
-		Widget{ID: WidgetBrowserTabPlaylist, Bounds: offsetRect(BrowserTabPLBounds, dy)},
-		Widget{ID: WidgetBrowserTabAlbums, Bounds: offsetRect(BrowserTabAlbumsBounds, dy)},
-		Widget{ID: WidgetBrowserTabArtists, Bounds: offsetRect(BrowserTabArtistBounds, dy)},
-		Widget{ID: WidgetBrowserTabQueue, Bounds: offsetRect(BrowserTabQueueBounds, dy)},
+		Widget{ID: WidgetNowPlayingArt, Bounds: offsetRect(NowPlayingArtBounds, topY)},
+		Widget{ID: WidgetBrowserTabSongs, Bounds: offsetRect(BrowserTabSongsBounds, topY)},
+		Widget{ID: WidgetBrowserTabPlaylist, Bounds: offsetRect(BrowserTabPLBounds, topY)},
+		Widget{ID: WidgetBrowserTabAlbums, Bounds: offsetRect(BrowserTabAlbumsBounds, topY)},
+		Widget{ID: WidgetBrowserTabArtists, Bounds: offsetRect(BrowserTabArtistBounds, topY)},
+		Widget{ID: WidgetBrowserTabQueue, Bounds: offsetRect(BrowserTabQueueBounds, topY)},
 	)
 
 	switch {
 	case len(g.detailStack) > 0:
-		dst = append(dst, Widget{ID: WidgetDetailBack, Bounds: offsetRect(DetailBackBounds, dy)})
+		dst = append(dst, Widget{ID: WidgetDetailBack, Bounds: offsetRect(DetailBackBounds, topY)})
 		cur := g.detailStack[len(g.detailStack)-1]
 		if cur.detail.Collection.Kind == catalog.CollectionArtist && len(cur.detail.Albums) > 0 {
-			dst = append(dst, Widget{ID: WidgetDetailModeToggle, Bounds: offsetRect(DetailModeBounds, dy)})
+			dst = append(dst, Widget{ID: WidgetDetailModeToggle, Bounds: offsetRect(DetailModeBounds, topY)})
 		}
 	case g.activeTab == browserTabQueue:
 		dst = append(dst,
-			Widget{ID: WidgetQueueMoveUp, Bounds: offsetRect(QueueMoveUpBounds, dy)},
-			Widget{ID: WidgetQueueMoveDown, Bounds: offsetRect(QueueMoveDownBounds, dy)},
-			Widget{ID: WidgetQueueRemove, Bounds: offsetRect(QueueRemoveBounds, dy)},
-			Widget{ID: WidgetQueueClear, Bounds: offsetRect(QueueClearBounds, dy)},
+			Widget{ID: WidgetQueueMoveUp, Bounds: offsetRect(QueueMoveUpBounds, topY)},
+			Widget{ID: WidgetQueueMoveDown, Bounds: offsetRect(QueueMoveDownBounds, topY)},
+			Widget{ID: WidgetQueueRemove, Bounds: offsetRect(QueueRemoveBounds, topY)},
+			Widget{ID: WidgetQueueClear, Bounds: offsetRect(QueueClearBounds, topY)},
 		)
 	default:
 		dst = append(dst,
-			Widget{ID: WidgetSearchInput, Bounds: offsetRect(SearchInputBounds, dy)},
-			Widget{ID: WidgetSearchSubmit, Bounds: offsetRect(SearchSubmitBounds, dy)},
-			Widget{ID: WidgetSearchClear, Bounds: offsetRect(SearchClearBounds, dy)},
+			Widget{ID: WidgetSearchInput, Bounds: offsetRect(SearchInputBounds, topY)},
+			Widget{ID: WidgetSearchSubmit, Bounds: offsetRect(SearchSubmitBounds, topY)},
+			Widget{ID: WidgetSearchClear, Bounds: offsetRect(SearchClearBounds, topY)},
 		)
 	}
 
 	for i, rw := range resultRowWidgets {
-		dst = append(dst, Widget{ID: rw, Bounds: offsetRect(resultRowBounds(i), dy)})
+		dst = append(dst, Widget{ID: rw, Bounds: offsetRect(resultRowBounds(i), topY)})
 	}
 	dst = append(dst,
-		Widget{ID: WidgetBrowserPlay, Bounds: offsetRect(BrowserPlayBounds, dy)},
-		Widget{ID: WidgetBrowserQueue, Bounds: offsetRect(BrowserQueueBounds, dy)},
-		Widget{ID: WidgetBrowserImportAll, Bounds: offsetRect(BrowserImportAllBounds, dy)},
-		Widget{ID: WidgetBrowserAutoplay, Bounds: offsetRect(BrowserAutoplayBounds, dy)},
+		Widget{ID: WidgetBrowserPlay, Bounds: offsetRect(BrowserPlayBounds, topY)},
+		Widget{ID: WidgetBrowserQueue, Bounds: offsetRect(BrowserQueueBounds, topY)},
+		Widget{ID: WidgetBrowserImportAll, Bounds: offsetRect(BrowserImportAllBounds, topY)},
+		Widget{ID: WidgetBrowserAutoplay, Bounds: offsetRect(BrowserAutoplayBounds, topY)},
 	)
 	return dst
 }
 
 func (g *Game) browserWidgetsAt(plTop int) []Widget {
-	return g.appendBrowserWidgets(make([]Widget, 0, len(browserWidgets)+4), plTop)
+	return g.appendBrowserWidgets(make([]Widget, 0, 24), plTop)
 }

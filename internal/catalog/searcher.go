@@ -20,15 +20,16 @@ const (
 // SearchResult is the outcome of a single search, playlist import, or
 // collection browse generation.
 type SearchResult struct {
-	Generation  uint64
-	Tab         SearchTab
-	Query       string
-	Tracks      []model.Track
-	Collections []Collection
-	Detail      *CollectionDetail
-	IsPlaylist  bool
-	IsYouTube   bool
-	Err         error
+	Generation    uint64
+	Tab           SearchTab
+	Query         string
+	Tracks        []model.Track
+	Collections   []Collection
+	Detail        *CollectionDetail
+	IsPlaylist    bool
+	IsDirectTrack bool
+	IsYouTube     bool
+	Err           error
 }
 
 // SearcherOption configures a Searcher.
@@ -69,12 +70,13 @@ type Searcher struct {
 	limit    int
 	results  chan SearchResult
 
-	mu     sync.Mutex
-	closed bool
-	gen    uint64
-	timer  *time.Timer
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	mu            sync.Mutex
+	closed        bool
+	gen           uint64
+	lastIsYouTube bool
+	timer         *time.Timer
+	cancel        context.CancelFunc
+	wg            sync.WaitGroup
 }
 
 // NewSearcher creates a Searcher backed by cat.
@@ -111,6 +113,7 @@ func (s *Searcher) SetQueryForTab(query string, tab SearchTab) uint64 {
 		tab = TabSongs
 	}
 	q := strings.TrimSpace(query)
+	target, isYT := ParseSearchTarget(q)
 
 	s.mu.Lock()
 	if s.closed {
@@ -120,10 +123,11 @@ func (s *Searcher) SetQueryForTab(query string, tab SearchTab) uint64 {
 	s.stopPendingLocked()
 	s.gen++
 	gen := s.gen
+	s.lastIsYouTube = isYT
 
-	if q == "" {
+	if q == "" || target == "" {
+		s.emitToChannelLocked(SearchResult{Generation: gen, Tab: tab, Query: ""})
 		s.mu.Unlock()
-		s.emit(SearchResult{Generation: gen, Tab: tab, Query: ""})
 		return gen
 	}
 	if s.cat == nil {
@@ -156,6 +160,7 @@ func (s *Searcher) SubmitForTab(query string, tab SearchTab) uint64 {
 		tab = TabSongs
 	}
 	q := strings.TrimSpace(query)
+	target, isYT := ParseSearchTarget(q)
 
 	s.mu.Lock()
 	if s.closed {
@@ -165,10 +170,11 @@ func (s *Searcher) SubmitForTab(query string, tab SearchTab) uint64 {
 	s.stopPendingLocked()
 	s.gen++
 	gen := s.gen
+	s.lastIsYouTube = isYT
 
-	if q == "" {
+	if q == "" || target == "" {
+		s.emitToChannelLocked(SearchResult{Generation: gen, Tab: tab, Query: ""})
 		s.mu.Unlock()
-		s.emit(SearchResult{Generation: gen, Tab: tab, Query: ""})
 		return gen
 	}
 	if s.cat == nil {
@@ -191,6 +197,7 @@ func (s *Searcher) Browse(col Collection) uint64 {
 	s.stopPendingLocked()
 	s.gen++
 	gen := s.gen
+	useYT := s.lastIsYouTube
 	if s.cat == nil {
 		s.mu.Unlock()
 		return gen
@@ -200,7 +207,7 @@ func (s *Searcher) Browse(col Collection) uint64 {
 	s.wg.Add(1)
 	s.mu.Unlock()
 
-	go s.runBrowseWorker(ctx, cancel, gen, col)
+	go s.runBrowseWorker(ctx, cancel, gen, col, useYT)
 	return gen
 }
 
@@ -282,12 +289,7 @@ func (s *Searcher) runWorker(ctx context.Context, cancel context.CancelFunc, gen
 
 	target, isYouTube := ParseSearchTarget(q)
 	if target == "" {
-		s.mu.Lock()
-		stale := s.closed || gen != s.gen
-		s.mu.Unlock()
-		if !stale {
-			s.emit(SearchResult{Generation: gen, Tab: tab, Query: ""})
-		}
+		s.emitIfCurrent(gen, SearchResult{Generation: gen, Tab: tab, Query: ""})
 		return
 	}
 
@@ -297,6 +299,7 @@ func (s *Searcher) runWorker(ctx context.Context, cancel context.CancelFunc, gen
 	}
 
 	isPlaylist := IsPlaylistTarget(target)
+	isDirectTrack := false
 	var (
 		tracks      []model.Track
 		collections []Collection
@@ -305,6 +308,7 @@ func (s *Searcher) runWorker(ctx context.Context, cancel context.CancelFunc, gen
 	if isPlaylist {
 		tracks, err = activeCat.Playlist(ctx, target)
 	} else if vid := model.VideoID(target); vid != "" && !model.IsVideoID(target) {
+		isDirectTrack = true
 		tr, trackErr := activeCat.Track(ctx, vid)
 		if trackErr == nil {
 			tracks = []model.Track{tr}
@@ -327,51 +331,43 @@ func (s *Searcher) runWorker(ctx context.Context, cancel context.CancelFunc, gen
 		return
 	}
 
-	s.mu.Lock()
-	stale := s.closed || gen != s.gen
-	s.mu.Unlock()
-	if stale {
-		return
-	}
-
-	s.emit(SearchResult{
-		Generation:  gen,
-		Tab:         tab,
-		Query:       q,
-		Tracks:      tracks,
-		Collections: collections,
-		IsPlaylist:  isPlaylist,
-		IsYouTube:   isYouTube,
-		Err:         err,
+	s.emitIfCurrent(gen, SearchResult{
+		Generation:    gen,
+		Tab:           tab,
+		Query:         q,
+		Tracks:        tracks,
+		Collections:   collections,
+		IsPlaylist:    isPlaylist,
+		IsDirectTrack: isDirectTrack,
+		IsYouTube:     isYouTube,
+		Err:           err,
 	})
 }
 
-func (s *Searcher) runBrowseWorker(ctx context.Context, cancel context.CancelFunc, gen uint64, col Collection) {
+func (s *Searcher) runBrowseWorker(ctx context.Context, cancel context.CancelFunc, gen uint64, col Collection, useYouTube bool) {
 	defer s.wg.Done()
 	defer cancel()
+
+	activeCat := s.cat
+	if useYouTube && s.ytCat != nil {
+		activeCat = s.ytCat
+	}
 
 	var (
 		detail CollectionDetail
 		err    error
 	)
-	if tc, ok := s.cat.(TabCatalog); ok {
+	if tc, ok := activeCat.(TabCatalog); ok {
 		detail, err = tc.BrowseCollection(ctx, col)
 	} else if col.Kind == CollectionPlaylist {
 		var tracks []model.Track
-		tracks, err = s.cat.Playlist(ctx, col.ID)
+		tracks, err = activeCat.Playlist(ctx, col.ID)
 		detail = CollectionDetail{Collection: col, Tracks: tracks}
 	} else {
 		err = errors.New("browsing collections is not supported by this catalog backend")
 	}
 
 	if errors.Is(err, context.Canceled) {
-		return
-	}
-
-	s.mu.Lock()
-	stale := s.closed || gen != s.gen
-	s.mu.Unlock()
-	if stale {
 		return
 	}
 
@@ -385,10 +381,11 @@ func (s *Searcher) runBrowseWorker(ctx context.Context, cancel context.CancelFun
 		tab = TabArtists
 	}
 
-	s.emit(SearchResult{
+	s.emitIfCurrent(gen, SearchResult{
 		Generation: gen,
 		Tab:        tab,
 		Detail:     &detail,
+		IsYouTube:  useYouTube,
 		Err:        err,
 	})
 }
@@ -410,7 +407,17 @@ func SupportsTab(cat Catalog, tab SearchTab) bool {
 	return false
 }
 
-func (s *Searcher) emit(res SearchResult) {
+func (s *Searcher) emitIfCurrent(gen uint64, res SearchResult) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || gen != s.gen {
+		return false
+	}
+	s.emitToChannelLocked(res)
+	return true
+}
+
+func (s *Searcher) emitToChannelLocked(res SearchResult) {
 	select {
 	case s.results <- res:
 		return

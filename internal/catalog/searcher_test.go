@@ -456,3 +456,95 @@ func TestSearcherTabsAndBrowse(t *testing.T) {
 		t.Fatal("timed out waiting for browse detail")
 	}
 }
+
+func TestSearcherBrowseUsesYouTubeBackendAfterPrefixSearch(t *testing.T) {
+	primary := &fakeTabCatalog{}
+	ytCat := &fakeTabCatalog{
+		collections: []Collection{{ID: "PLyt1234567890123", Kind: CollectionPlaylist, Title: "YT Synth"}},
+		detail: CollectionDetail{
+			Collection: Collection{ID: "PLyt1234567890123", Kind: CollectionPlaylist, Title: "YT Synth"},
+			Tracks:     []model.Track{{ID: "yt-trk-1", Title: "YT Mix Track"}},
+		},
+	}
+
+	s := NewSearcher(primary, WithYouTubeCatalog(ytCat), WithDebounce(0))
+	defer s.Close()
+
+	s.SubmitForTab("yt: synth", TabPlaylists)
+	select {
+	case res := <-s.Results():
+		if res.Err != nil || !res.IsYouTube || len(res.Collections) != 1 {
+			t.Fatalf("SearchCollections yt: = %+v", res)
+		}
+		s.Browse(res.Collections[0])
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for yt: playlist search")
+	}
+
+	select {
+	case res := <-s.Results():
+		if res.Err != nil || !res.IsYouTube || res.Detail == nil || len(res.Detail.Tracks) != 1 || res.Detail.Tracks[0].ID != "yt-trk-1" {
+			t.Fatalf("Browse after yt: search = %+v, want ytCat detail", res)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for yt: browse detail")
+	}
+}
+
+func TestSearcherWatchURLOnNonSongsTabSetsIsDirectTrack(t *testing.T) {
+	watchURL := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	cat := &fakeTabCatalog{
+		fakeCatalog: fakeCatalog{
+			trackFn: func(_ context.Context, id string) (model.Track, error) {
+				return model.Track{ID: id, Title: "Watch Track"}, nil
+			},
+		},
+	}
+	s := NewSearcher(cat, WithDebounce(0))
+	defer s.Close()
+
+	s.SubmitForTab(watchURL, TabPlaylists)
+	select {
+	case res := <-s.Results():
+		if res.Err != nil || !res.IsDirectTrack || len(res.Tracks) != 1 || res.Tracks[0].ID != "dQw4w9WgXcQ" {
+			t.Fatalf("watch URL on TabPlaylists = %+v, want IsDirectTrack=true", res)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for watch URL on non-Songs tab")
+	}
+}
+
+func TestSearcherConcurrentSubmitAndCloseRaceFree(t *testing.T) {
+	cat := &fakeCatalog{
+		searchFn: func(ctx context.Context, q string, _ int) ([]model.Track, error) {
+			return []model.Track{{ID: q, Title: q}}, nil
+		},
+	}
+	s := NewSearcher(cat, WithDebounce(2*time.Millisecond))
+
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 50 {
+				if i%3 == 0 {
+					s.Submit("q")
+				} else {
+					s.SetQuery("p")
+				}
+				if i%11 == 0 {
+					s.Cancel()
+				}
+				_ = id
+			}
+		}(g)
+	}
+	wg.Wait()
+	s.Close()
+
+	// After Close(), no further generation may enqueue.
+	if gen := s.Submit("after-close"); gen != 0 {
+		t.Fatalf("Submit after Close = %d, want 0", gen)
+	}
+}

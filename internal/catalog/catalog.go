@@ -6,10 +6,121 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/rroy-ar/ytm-wmp/internal/model"
 )
+
+const targetThumbDim = 360
+
+// Thumbnail describes a single remote thumbnail candidate returned by a catalog backend.
+type Thumbnail struct {
+	URL    string
+	Width  int
+	Height int
+}
+
+// PickThumbnail selects the HTTP(S) thumbnail closest to 360px (breaking ties in
+// favor of non-WebP URLs), falling back to fallbackURL or YouTube's default
+// video thumbnail when videoID is a valid 11-character video ID.
+func PickThumbnail(thumbs []Thumbnail, fallbackURL, videoID string) string {
+	bestURL := ""
+	bestDist := 0
+	bestNonWebP := false
+	hasSized := false
+	lastHTTP := ""
+
+	for _, t := range thumbs {
+		u := strings.TrimSpace(t.URL)
+		if !isHTTPURL(u) {
+			continue
+		}
+		lastHTTP = u
+
+		if t.Width <= 0 && t.Height <= 0 {
+			continue
+		}
+		dim := t.Width
+		if t.Height > dim {
+			dim = t.Height
+		}
+		dist := dim - targetThumbDim
+		if dist < 0 {
+			dist = -dist
+		}
+		nonWebP := !isWebPURL(u)
+
+		if !hasSized || dist < bestDist || (dist == bestDist && nonWebP && !bestNonWebP) {
+			hasSized = true
+			bestDist = dist
+			bestNonWebP = nonWebP
+			bestURL = u
+		}
+	}
+
+	if hasSized {
+		return bestURL
+	}
+	if lastHTTP != "" {
+		return lastHTTP
+	}
+	if fb := strings.TrimSpace(fallbackURL); isHTTPURL(fb) {
+		return fb
+	}
+	if model.IsVideoID(videoID) {
+		return model.DefaultThumbnailURL(videoID)
+	}
+	return ""
+}
+
+// ClampLimit applies default and optional upper bounds to a search result limit.
+func ClampLimit(limit, def, max int) int {
+	if limit <= 0 {
+		limit = def
+	}
+	if max > 0 && limit > max {
+		limit = max
+	}
+	return limit
+}
+
+func isHTTPURL(raw string) bool {
+	lower := strings.ToLower(raw)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func isWebPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return strings.HasSuffix(strings.ToLower(raw), ".webp")
+	}
+	return strings.EqualFold(path.Ext(u.Path), ".webp")
+}
+
+// IsYouTubeHost reports whether rawURL has an http/https scheme and a YouTube host.
+func IsYouTubeHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsDirectTrackTarget reports whether input is a bare 11-char video ID or a
+// YouTube watch/short/embed/live URL referencing a single video.
+func IsDirectTrackTarget(input string) bool {
+	s := strings.TrimSpace(input)
+	if model.IsVideoID(s) {
+		return true
+	}
+	return model.VideoID(s) != "" && IsYouTubeHost(s)
+}
 
 var (
 	// ErrEmptyQuery means a search, track, or playlist target was blank.
@@ -89,6 +200,9 @@ func IsPlaylistTarget(input string) bool {
 	}
 
 	if u, err := url.Parse(s); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+		if !IsYouTubeHost(s) {
+			return false
+		}
 		q := u.Query()
 		path := strings.TrimRight(u.Path, "/")
 		if q.Get("list") != "" {

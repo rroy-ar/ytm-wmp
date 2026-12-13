@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,7 +39,6 @@ const (
 
 	defaultBinary      = "yt-dlp"
 	defaultStderrLimit = 64 << 10
-	targetThumbDim     = 360
 )
 
 // Runner executes an external command and captures stdout, stderr, and error.
@@ -189,11 +187,7 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]model.T
 	if query == "" {
 		return nil, catalog.ErrEmptyQuery
 	}
-	if limit <= 0 {
-		limit = DefaultSearchLimit
-	} else if limit > MaxSearchLimit {
-		limit = MaxSearchLimit
-	}
+	limit = catalog.ClampLimit(limit, DefaultSearchLimit, MaxSearchLimit)
 
 	key := fmt.Sprintf("%d:%s", limit, strings.ToLower(query))
 	if cached, ok := c.searchCache.Get(key); ok {
@@ -336,11 +330,7 @@ func (c *Client) SearchCollections(ctx context.Context, tab catalog.SearchTab, q
 	if query == "" {
 		return nil, catalog.ErrEmptyQuery
 	}
-	if limit <= 0 {
-		limit = DefaultSearchLimit
-	} else if limit > MaxSearchLimit {
-		limit = MaxSearchLimit
-	}
+	limit = catalog.ClampLimit(limit, DefaultSearchLimit, MaxSearchLimit)
 
 	key := fmt.Sprintf("%s:%d:%s", tab, limit, strings.ToLower(query))
 	if cached, ok := c.collectionCache.Get(key); ok {
@@ -391,7 +381,7 @@ func (c *Client) SearchCollections(ctx context.Context, tab catalog.SearchTab, q
 			Kind:         catalog.CollectionPlaylist,
 			Title:        title,
 			Subtitle:     sub,
-			ThumbnailURL: pickThumbnail(entry.Thumbnails, entry.Thumbnail, id),
+			ThumbnailURL: catalog.PickThumbnail(toCatalogThumbnails(entry.Thumbnails), entry.Thumbnail, ""),
 		})
 	}
 	c.collectionCache.Set(key, append([]catalog.Collection(nil), out...))
@@ -489,7 +479,7 @@ func toTrack(e ytdlpEntry) (model.Track, bool) {
 		Artist:       firstNonEmpty(e.Artist, e.Creator, e.Channel, e.Uploader),
 		Album:        strings.TrimSpace(e.Album),
 		Duration:     dur,
-		ThumbnailURL: pickThumbnail(e.Thumbnails, e.Thumbnail, id),
+		ThumbnailURL: catalog.PickThumbnail(toCatalogThumbnails(e.Thumbnails), e.Thumbnail, id),
 	}, true
 }
 
@@ -502,64 +492,15 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func pickThumbnail(thumbs []ytdlpThumbnail, fallbackURL, id string) string {
-	bestURL := ""
-	bestDist := 0
-	bestNonWebP := false
-	hasSized := false
-	lastHTTP := ""
-
-	for _, t := range thumbs {
-		u := strings.TrimSpace(t.URL)
-		if !isHTTPURL(u) {
-			continue
-		}
-		lastHTTP = u
-
-		if t.Width <= 0 && t.Height <= 0 {
-			continue
-		}
-		dim := t.Width
-		if t.Height > dim {
-			dim = t.Height
-		}
-		dist := dim - targetThumbDim
-		if dist < 0 {
-			dist = -dist
-		}
-		nonWebP := !isWebPURL(u)
-
-		if !hasSized || dist < bestDist || (dist == bestDist && nonWebP && !bestNonWebP) {
-			hasSized = true
-			bestDist = dist
-			bestNonWebP = nonWebP
-			bestURL = u
-		}
+func toCatalogThumbnails(thumbs []ytdlpThumbnail) []catalog.Thumbnail {
+	if len(thumbs) == 0 {
+		return nil
 	}
-
-	if hasSized {
-		return bestURL
+	out := make([]catalog.Thumbnail, len(thumbs))
+	for i, t := range thumbs {
+		out[i] = catalog.Thumbnail{URL: t.URL, Width: t.Width, Height: t.Height}
 	}
-	if lastHTTP != "" {
-		return lastHTTP
-	}
-	if fb := strings.TrimSpace(fallbackURL); isHTTPURL(fb) {
-		return fb
-	}
-	return model.DefaultThumbnailURL(id)
-}
-
-func isHTTPURL(raw string) bool {
-	lower := strings.ToLower(raw)
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
-}
-
-func isWebPURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return strings.HasSuffix(strings.ToLower(raw), ".webp")
-	}
-	return strings.EqualFold(path.Ext(u.Path), ".webp")
+	return out
 }
 
 func ytdlpError(op, target string, err error, stderr []byte) error {

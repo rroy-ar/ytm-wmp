@@ -67,6 +67,7 @@ type browserPanel struct {
 	searchQuery     string
 	searchFocused   bool
 	searchStatus    string
+	searchGen       uint64
 	activeTab       browserTab
 	lastSearchedTab browserTab
 
@@ -139,7 +140,7 @@ func (g *Game) initBrowser() {
 		if strings.TrimSpace(g.searchQuery) != "" {
 			g.searchStatus = "Searching..."
 			g.lastSearchedTab = g.activeTab
-			g.searcher.SubmitForTab(g.searchQuery, g.activeTab.catalogTab())
+			g.searchGen = g.searcher.SubmitForTab(g.searchQuery, g.activeTab.catalogTab())
 		}
 	}
 }
@@ -246,6 +247,12 @@ func (g *Game) drainSearchResults() {
 	for {
 		select {
 		case res := <-ch:
+			if res.Generation != 0 && g.searchGen != 0 && res.Generation < g.searchGen {
+				continue
+			}
+			if res.Generation > g.searchGen {
+				g.searchGen = res.Generation
+			}
 			if res.Err != nil {
 				g.searchStatus = fmt.Sprintf("Err: %v", res.Err)
 				continue
@@ -270,7 +277,7 @@ func (g *Game) drainSearchResults() {
 				continue
 			}
 			g.detailStack = nil
-			if res.IsPlaylist || res.Tab == "" || res.Tab == catalog.TabSongs {
+			if res.IsPlaylist || res.IsDirectTrack || res.Tab == "" || res.Tab == catalog.TabSongs {
 				g.results = append([]model.Track(nil), res.Tracks...)
 				g.collections = nil
 				g.selectedResult = 0
@@ -395,14 +402,14 @@ func (g *Game) submitSearch() {
 		return
 	}
 	if strings.TrimSpace(g.searchQuery) == "" {
-		g.searcher.SetQueryForTab("", g.activeTab.catalogTab())
+		g.searchGen = g.searcher.SetQueryForTab("", g.activeTab.catalogTab())
 		g.searchStatus = "Type query or paste URL"
 		return
 	}
 	g.detailStack = nil
 	g.lastSearchedTab = g.activeTab
 	g.searchStatus = "Searching..."
-	g.searcher.SubmitForTab(g.searchQuery, g.activeTab.catalogTab())
+	g.searchGen = g.searcher.SubmitForTab(g.searchQuery, g.activeTab.catalogTab())
 }
 
 func (g *Game) onSearchTextChanged() {
@@ -411,14 +418,14 @@ func (g *Game) onSearchTextChanged() {
 		return
 	}
 	if strings.TrimSpace(g.searchQuery) == "" {
-		g.searcher.SetQueryForTab("", g.activeTab.catalogTab())
+		g.searchGen = g.searcher.SetQueryForTab("", g.activeTab.catalogTab())
 		g.searchStatus = "Type query or paste URL"
 		return
 	}
 	g.detailStack = nil
 	g.lastSearchedTab = g.activeTab
 	g.searchStatus = "Typing..."
-	g.searcher.SetQueryForTab(g.searchQuery, g.activeTab.catalogTab())
+	g.searchGen = g.searcher.SetQueryForTab(g.searchQuery, g.activeTab.catalogTab())
 }
 
 func (g *Game) handleSearchKeys() {
@@ -458,7 +465,7 @@ func (g *Game) switchBrowserTab(tab browserTab) {
 	if strings.TrimSpace(g.searchQuery) != "" && tab != g.lastSearchedTab && g.searcher != nil {
 		g.lastSearchedTab = tab
 		g.searchStatus = "Searching..."
-		g.searcher.SubmitForTab(g.searchQuery, tab.catalogTab())
+		g.searchGen = g.searcher.SubmitForTab(g.searchQuery, tab.catalogTab())
 	} else {
 		g.requestVisibleArtwork()
 	}
@@ -470,7 +477,7 @@ func (g *Game) openCollection(col catalog.Collection) {
 	}
 	g.blurSearch()
 	g.searchStatus = "Loading..."
-	g.searcher.Browse(col)
+	g.searchGen = g.searcher.Browse(col)
 }
 
 func (g *Game) closeCatalog() {

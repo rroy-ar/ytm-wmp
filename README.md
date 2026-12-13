@@ -51,14 +51,15 @@ https://github.com/user-attachments/assets/2e086a2c-362f-47a4-88af-98e7b9c72803
 
 ### Audio & DSP
 - **Low-latency `ffmpeg` PCM pipe** (`f32le`, 48 kHz stereo) into `ebiten/v2/audio` with 5-hour stream URL caching, next-track prefetching, and automatic stale-URL retry.
-- **Gapless playback**: the next track is opened ahead of time and spliced sample-accurately into the running stream, including shuffle, repeat, and radio autoplay.
+- **Gapless playback**: the next track is opened ahead of time and spliced sample-accurately into the running stream, including shuffle, repeat, and radio autoplay. Turn it on or off in Settings.
+- **Crossfade (0–12 s)**: overlaps consecutive tracks and skips the silence many recordings end with. Off by default; set the seconds in Settings (`F2`).
 - **Live 10-band peaking biquad Equalizer + preamp** wired directly into the audio pipeline with bypass, clipping protection, presets, and `eq.json` persistence.
 - **Real-time `viscolor.txt` Visualizer** powered by a 1024-point Hann-windowed FFT (click the visualizer box to cycle **Spectrum → Oscilloscope → Off**).
 
 ### Player UX & Persistence
 - **Linux MPRIS2 D-Bus integration (`org.mpris.MediaPlayer2.ytm_wmp`)**: works out of the box with desktop media keys, `playerctl`, GNOME/KDE/Waybar widgets, lock-screen controls, track metadata/artwork, seeking, shuffle, repeat, volume, and `OpenUri`.
-- **Versioned, atomic `config.json` persistence**: restores skin, volume, balance, queue, window visibility/shade states, scale, audio buffer size, artwork cache limits, tool paths, and last search on startup.
-- **In-app Settings panel (`SET` / `F2`)** for configuring skin, scale, audio buffer, artwork cache stats/pruning, and custom `yt-dlp`/`ffmpeg` binary paths.
+- **Versioned, atomic `config.json` persistence**: restores skin, volume, balance, queue, window visibility/shade states, scale, audio buffer size, gapless/crossfade, artwork cache limits, tool paths, and last search on startup.
+- **In-app Settings panel (`SET` / `F2`)** for configuring skin, scale, audio buffer, gapless/crossfade, artwork cache stats/pruning, and custom `yt-dlp`/`ffmpeg` binary paths.
 - **Actionable dependency & error toasts** — if `yt-dlp` or `ffmpeg` is missing from `PATH`, the player still opens and lets you point to custom binary paths directly in Settings.
 - **Companion `ytmctl` CLI** for testing search, track metadata, playlists, radio, and artwork from the terminal.
 
@@ -417,7 +418,7 @@ docs/
 ### Ready Today
 - Full classic Winamp 2.x `.wsz` skin rendering (Main, Equalizer, Playlist, WindowShade, `1X`–`2X` scaling, hot-reload).
 - Pure-Go YouTube Music InnerTube catalog (Songs, Playlists, Albums, Artists, Up Next Radio) + `yt-dlp` fallback.
-- Gapless track transitions.
+- Gapless track transitions with an optional crossfade.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.
 - Linux MPRIS2 D-Bus media controls (media keys, `playerctl`, desktop widgets, metadata, seeking, volume, shuffle/repeat).
 - Multi-track queue with shuffle bag, repeat modes, history, M3U import/export, and atomic `config.json` persistence.

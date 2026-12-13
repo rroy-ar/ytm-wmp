@@ -20,7 +20,7 @@ Guidelines for coding agents working in `ytm-wmp`.
 | `internal/store/` | Versioned `config.json` schema/migration, `TrackRef` queue persistence, debounced saver, and `AtomicWriteFile` |
 | `internal/m3u/` | `#EXTM3U` import/export of YouTube URLs and video IDs |
 | `internal/mpris/` | Pure-Go Linux MPRIS2 D-Bus server (`org.mpris.MediaPlayer2`) translating desktop media keys/controls and emitting `PropertiesChanged` / `Seeked` signals |
-| `internal/audio/` | `ffmpeg` `f32le` 48 kHz stereo PCM `Source` (`Opener`), `Chain`/`Preroll` gapless splicing, 10-band biquad `EQReader`, `VisTapReader`/FFT, and `ebiten/v2/audio` sink (`EbitenSink`) |
+| `internal/audio/` | `ffmpeg` `f32le` 48 kHz stereo PCM `Source` (`Opener`), `Chain`/`Preroll` gapless splicing and crossfade, 10-band biquad `EQReader`, `VisTapReader`/FFT, and `ebiten/v2/audio` sink (`EbitenSink`) |
 | `internal/playback/` | Headless actor `Controller`, explicit state transition table, queue (history, shuffle bag, repeat), seek-by-reopen, prefetch, gapless preload/advance, radio autoplay, and error taxonomy |
 | `internal/skin/` | Pure-Go `.wsz`/`.zip`/directory skin loader, security/size caps, `skin.xml` modern-skin rejection, alpha fix, `pledit.txt`/`viscolor.txt`, and canonical sprite table |
 | `internal/ui/` | Ebitengine `Game`, immediate-mode hit testing (`Pointer`), docked rack (Main/EQ/Playlist/Browser/Settings, WindowShade, visualizer, toasts), debug overlay |

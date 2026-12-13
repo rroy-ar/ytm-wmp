@@ -799,6 +799,8 @@ type Config struct {
     Shuffle       bool
     Repeat        string
     Autoplay      bool
+    Gapless       bool // default true
+    CrossfadeSec  int  // 0-12, default 0
     LastSearch    string
     ToolPaths     ToolPaths
 }
@@ -1082,7 +1084,7 @@ artwork cache stats/prune/clear, and tool path overrides.
 - Search field focus/caret/IME; keyboard shortcuts.
 - Error/warn/info toasts and dependency status alerts.
 - Settings: skin picker/reset, tool paths, cache location/size/prune/clear, 1x/2x
-  scale, audio buffer.
+  scale, audio buffer, gapless and crossfade.
 - Persistence: `config.json` schema v1, migration, `TrackRef` queue, debounced
   writes, and flush on exit.
 - M3U import/export of YouTube URLs/IDs (already landed in Phase 4).
@@ -1123,6 +1125,8 @@ writes, schema migration.
   artwork, writable `LoopStatus`/`Shuffle`/`Volume`, and `PropertiesChanged`/
   `Seeked` signals. Gapless playback splices preloaded sources through
   `audio.Chain` (ADR 0004), and natural track ends now play out the buffer.
+  Settings has a gapless switch and a 0-12 s crossfade that skips trailing
+  silence (`audio/crossfade.go`).
 
 Each chunk must have a visible/audible demo and not regress v1.
 
@@ -1286,6 +1290,9 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `c69ae1c` feat(ui): add gapless and crossfade controls to Settings
+- `13dc1eb` feat(playback): add crossfade and make transitions configurable
+- `f5a5ffe` test(playback): wait for the active Play call before finishing it
 - `b99c5b6` feat(playback): gapless track transitions
 - `f56da06` fix(audio): stop dropping the first 20ms of every track
 - `bb56285` feat(audio): add Chain and Preroll for sample-accurate source splicing

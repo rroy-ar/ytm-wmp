@@ -1,6 +1,6 @@
 # ADR 0004: Gapless playback by splicing sources under one player
 
-- Status: Accepted
+- Status: Accepted, amended 2026-12-13 (crossfade)
 - Date: 2026-12-13
 - Deciders: project owner
 - Related: ADR 0001, ADR 0003, plan Phase 6E
@@ -55,7 +55,26 @@ separate defects made transitions audible:
 - If ffmpeg fails during the last seconds of a track whose successor is armed,
   playback continues with the successor and logs a warning instead of stopping
   in `StateError`.
-- Silence that is part of the recordings is kept; there is no crossfade.
+- Silence that is part of the recordings is kept unless a crossfade is set.
+
+## Amendment: crossfade and settings
+
+With real tracks the exact join still sounded like a gap: six tracks from one
+queue ended in 1 to 6 s of silence that is part of the recording.
+
+- `playback.Transitions{Gapless, Crossfade}` is owned by the actor, changed with
+  `SetTransitions`, published in the `Snapshot`, and saved as `gapless` and
+  `crossfade_sec` (0-12). Changing it re-arms the current track's successor.
+- The crossfade is measured from the end of the *music*, the last frame above
+  about -50 dBFS, and drops the silence after it. That point is only known once
+  the track has been read to its end, so `audio.Chain` reads the rest of the
+  track ahead on its own goroutine (at most 60 s of PCM, 23 MB) and the preload
+  window grows by the fade plus 10 s.
+- The overlap uses an equal-power curve. It is limited to half of either track,
+  and gets shorter when the successor is ready late.
+- The UI switches tracks when the overlap starts.
+- The default is 0, the sample-exact join, because a crossfade would damage
+  albums whose tracks flow into each other.
 
 ## Alternatives considered
 

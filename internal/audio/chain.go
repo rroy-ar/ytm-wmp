@@ -14,6 +14,7 @@ const PrerollBytes = SampleRate * FrameSize
 
 // Chain is a Source that plays sources back to back as one uninterrupted PCM
 // stream, so the player, EQ filters, and visualizer never stop between tracks.
+// Sources either follow each other sample by sample or overlap in a crossfade.
 //
 // Chain owns every source handed to it. Err, Frames, and Close report on the
 // source being read, so EndError classifies the last track of the chain.
@@ -23,12 +24,19 @@ type Chain struct {
 	mu     sync.Mutex
 	cur    Source
 	next   Source
+	fade   time.Duration // overlap between cur and next
+	tail   *readAhead    // reads cur ahead while a crossfade is planned
 	ended  bool
 	closed bool
 
 	// Owned by the reading goroutine.
 	delivered int64
 	pad       int
+	musicEnd  int64 // where the music of tail ends, in delivered bytes; 0 = unknown
+	mixing    crossfade
+	mixBuf    []byte
+	mixed     []byte // part of mixBuf not yet delivered
+	curErr    error  // cur ended while it was being mixed in
 
 	retired   sync.WaitGroup
 	done      chan struct{}
@@ -46,16 +54,18 @@ func NewChain(first Source, onSplice func(at time.Duration)) *Chain {
 	return &Chain{cur: first, onSplice: onSplice, done: make(chan struct{})}
 }
 
-// SetNext arms src to follow the current source and takes ownership of it. It
-// returns false, leaving src with the caller, when the chain already ended or
+// SetNext arms src to follow the current source and takes ownership of it. With
+// a fade, src starts that long before the music of the current source ends, and
+// silence after that point is skipped; without one, src follows the last sample.
+// It returns false, leaving src with the caller, when the chain already ended or
 // another source is armed.
-func (c *Chain) SetNext(src Source) bool {
+func (c *Chain) SetNext(src Source, fade time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ended || c.closed || c.next != nil {
 		return false
 	}
-	c.next = src
+	c.next, c.fade = src, fade
 	return true
 }
 
@@ -79,7 +89,7 @@ func (c *Chain) HasNext() bool {
 	return c.next != nil
 }
 
-// Read reads the current source, continuing with the armed one at EOF.
+// Read reads the current source, continuing with the armed one at its end.
 func (c *Chain) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
@@ -93,16 +103,38 @@ func (c *Chain) Read(p []byte) (int, error) {
 			return n, nil
 		}
 
-		c.mu.Lock()
-		cur, ended := c.cur, c.ended || c.closed
-		c.mu.Unlock()
+		src, fade, ended := c.source()
 		if ended {
 			c.end()
 			return 0, io.EOF
 		}
+		if len(c.mixed) == 0 && c.mixing.active() {
+			c.mix(src)
+		}
+		if len(c.mixed) > 0 {
+			n := copy(p, c.mixed)
+			c.mixed = c.mixed[n:]
+			c.delivered += int64(n)
+			return n, nil
+		}
+
+		limit := len(p)
+		if t, ok := src.(*readAhead); ok && fade > 0 {
+			if left, known := c.untilFade(t, fade); known {
+				if left == 0 && c.startFade(t) {
+					continue
+				}
+				if left > 0 {
+					limit = int(min(left, int64(limit)))
+				}
+			}
+		}
 
 		// Never hold mu here: Close must be able to unblock a stalled read.
-		n, err := cur.Read(p)
+		n, err := 0, c.curErr
+		if err == nil {
+			n, err = src.Read(p[:limit])
+		}
 		c.delivered += int64(n)
 		if err == nil {
 			return n, nil
@@ -117,8 +149,81 @@ func (c *Chain) Read(p []byte) (int, error) {
 	}
 }
 
-// splice moves on to the armed source. A source that produced no audio is never
-// spliced over: that is the stale-URL case, which playback has to retry.
+// source returns what to read the current track from and the fade to the armed
+// track, if any. It starts reading ahead once a crossfade is planned.
+func (c *Chain) source() (src io.Reader, fade time.Duration, ended bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ended || c.closed {
+		return nil, 0, true
+	}
+	if c.next != nil {
+		fade = c.fade
+	}
+	if fade > 0 && c.tail == nil && !c.mixing.active() && c.curErr == nil {
+		c.tail = newReadAhead(c.cur)
+		c.musicEnd = 0
+		c.retired.Go(c.tail.pump)
+	}
+	if c.tail != nil {
+		return c.tail, fade, false
+	}
+	return c.cur, fade, false
+}
+
+// untilFade returns how many bytes to deliver before the crossfade starts. It
+// is unknown until the current track has been read to its end.
+func (c *Chain) untilFade(t *readAhead, fade time.Duration) (left int64, known bool) {
+	rest, ok := t.rest()
+	if !ok || len(rest) == 0 {
+		return 0, false
+	}
+	// rest may start within a frame that is already partly delivered.
+	skew := (FrameSize - c.delivered%FrameSize) % FrameSize
+	if c.musicEnd == 0 {
+		c.musicEnd = c.delivered + skew + int64(audibleLen(rest[min(skew, int64(len(rest))):]))
+	}
+	return max(skew, c.musicEnd-durationToBytes(fade)-c.delivered), true
+}
+
+// startFade moves on to the armed source, keeping the rest of the current one
+// to be mixed into its beginning.
+func (c *Chain) startFade(t *readAhead) bool {
+	c.mu.Lock()
+	if c.closed || c.next == nil {
+		c.mu.Unlock()
+		return false
+	}
+	c.advanceLocked()
+	c.mu.Unlock()
+
+	rest, _ := t.rest()
+	rest = rest[:max(0, c.musicEnd-c.delivered)]
+	c.mixing = crossfade{out: rest, total: len(rest) / FrameSize}
+	c.notifySplice()
+	return true
+}
+
+// mix prepares the next chunk of the running crossfade from src, the new track.
+func (c *Chain) mix(src io.Reader) {
+	if c.mixBuf == nil {
+		c.mixBuf = make([]byte, mixFrames*FrameSize)
+	}
+	buf := c.mixBuf[:min(len(c.mixBuf), len(c.mixing.out))]
+	n := 0
+	for n < len(buf) && c.curErr == nil {
+		var got int
+		got, c.curErr = src.Read(buf[n:])
+		n += got
+	}
+	clear(buf[n:]) // the new track is shorter than the crossfade
+	c.mixing.mixInto(buf)
+	c.mixed = buf
+}
+
+// splice moves on to the armed source at the end of the current one. A source
+// that produced no audio is never spliced over: that is the stale-URL case,
+// which playback has to retry.
 func (c *Chain) splice() bool {
 	c.mu.Lock()
 	if c.closed || c.next == nil || c.cur.Frames() == 0 {
@@ -126,18 +231,27 @@ func (c *Chain) splice() bool {
 		c.mu.Unlock()
 		return false
 	}
-	c.retireLocked(c.cur, true)
-	c.cur, c.next = c.next, nil
+	c.advanceLocked()
 	c.mu.Unlock()
 
 	// A source cut mid-frame would shift the channels of everything after it.
 	if rem := int(c.delivered % FrameSize); rem > 0 {
 		c.pad = FrameSize - rem
 	}
+	c.notifySplice()
+	return true
+}
+
+func (c *Chain) advanceLocked() {
+	c.retireLocked(c.cur, true)
+	c.cur, c.next, c.tail = c.next, nil, nil
+	c.curErr = nil
+}
+
+func (c *Chain) notifySplice() {
 	if c.onSplice != nil {
 		c.onSplice(framesToDuration((c.delivered + int64(c.pad)) / FrameSize))
 	}
-	return true
 }
 
 // retireLocked closes src in the background: reaping ffmpeg can take a moment
@@ -166,10 +280,13 @@ func (c *Chain) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.closed = true
-		cur, next := c.cur, c.next
+		cur, next, tail := c.cur, c.next, c.tail
 		c.next = nil
 		c.mu.Unlock()
 
+		if tail != nil {
+			tail.stop()
+		}
 		c.closeErr = cur.Close()
 		if next != nil {
 			_ = next.Close()

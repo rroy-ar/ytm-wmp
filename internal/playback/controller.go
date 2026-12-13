@@ -128,6 +128,7 @@ type Controller struct {
 	intn           func(int) int
 	prefetchWindow time.Duration
 	preloadWindow  time.Duration
+	transitions    Transitions
 	tickInterval   time.Duration
 
 	commands chan Command
@@ -151,6 +152,7 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 		initVolume:     1,
 		prefetchWindow: defaultPrefetchWindow,
 		preloadWindow:  defaultPreloadWindow,
+		transitions:    Transitions{Gapless: true},
 		tickInterval:   defaultTickInterval,
 		commands:       make(chan Command, 32),
 		events:         make(chan Event, 64),
@@ -182,7 +184,9 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 			Repeat:    q.Repeat(),
 			Autoplay:  autoplay,
 			CanGoNext: q.CanGoNext(autoplay && q.Repeat() == RepeatOff),
-			QueueRev:  q.Rev(),
+
+			Transitions: c.transitions,
+			QueueRev:    q.Rev(),
 		},
 	})
 	return c
@@ -294,6 +298,7 @@ func (c *Controller) Run(ctx context.Context) {
 		state:    StateIdle,
 		volume:   c.initVolume,
 		autoplay: c.autoplay && c.radio != nil,
+		gapless:  gaplessState{Transitions: c.transitions},
 	}
 	if c.hasInitState {
 		a.q.SetShuffle(c.initShuffle)
@@ -474,6 +479,8 @@ func (a *actor) handleCommand(cmd Command) {
 		a.q.SetRepeat(c.Mode)
 		a.clearPrefetchState()
 		a.publish()
+	case SetTransitions:
+		a.cmdSetTransitions(c.Transitions)
 	case SetAutoplay:
 		enabled := c.Enabled && a.ctrl.radio != nil
 		if a.autoplay != enabled {
@@ -974,6 +981,8 @@ func (a *actor) publish() {
 		SeekSeq:   a.seekSeq,
 		QueueRev:  a.q.Rev(),
 		LastError: a.lastError,
+
+		Transitions: a.gapless.Transitions,
 	}
 	a.ctrl.snap.Store(&snapshotState{
 		snap:       snap,

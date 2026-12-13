@@ -66,7 +66,7 @@ func (a *actor) maybePrefetch() {
 	}
 	pos := a.baseOffset + a.ctrl.sink.Position()
 	remaining := cur.Duration - pos
-	if !a.prefetched && remaining <= a.ctrl.prefetchWindow {
+	if !a.prefetched && remaining <= a.prefetchLead() {
 		a.prefetchNext(cur)
 	}
 	a.maybePreload(remaining)

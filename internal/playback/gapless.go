@@ -16,7 +16,32 @@ const (
 	defaultPreloadWindow = 15 * time.Second
 	// splicePollInterval bounds how late the UI switches to a spliced track.
 	splicePollInterval = 10 * time.Millisecond
+
+	// MaxCrossfade is the longest supported overlap between two tracks.
+	MaxCrossfade = 12 * time.Second
+	// silenceAllowance is how much silence at the end of a track a crossfade
+	// can skip on top of the preload window.
+	silenceAllowance = 10 * time.Second
 )
+
+// Transitions configures what happens between two tracks that play in a row.
+type Transitions struct {
+	// Gapless preloads the next track so it follows without a pause.
+	Gapless bool
+	// Crossfade overlaps the tracks and skips silence at the end of the first
+	// one. Zero joins them sample by sample. It needs Gapless.
+	Crossfade time.Duration
+}
+
+func (t Transitions) clamped() Transitions {
+	t.Crossfade = min(max(t.Crossfade, 0), MaxCrossfade)
+	return t
+}
+
+// WithTransitions sets the initial gapless and crossfade settings.
+func WithTransitions(t Transitions) Option {
+	return func(c *Controller) { c.transitions = t.clamped() }
+}
 
 // WithPreloadWindow sets how close to the end of a track the next track's audio
 // is opened for gapless playback.
@@ -34,6 +59,8 @@ func WithPreloadWindow(d time.Duration) Option {
 // the player (spliced). The listener hears the new track only when the sink
 // position reaches spliceAt; the actor switches tracks at that point.
 type gaplessState struct {
+	Transitions
+
 	chain *audio.Chain
 
 	preload    taskSlot
@@ -54,6 +81,7 @@ type workerPreloaded struct {
 	seq  uint64
 	next preloadedTrack
 	src  audio.Source
+	fade time.Duration
 }
 
 type workerSpliced struct {
@@ -77,11 +105,52 @@ func (s *detachedSource) Close() error {
 	return s.Source.Close()
 }
 
+func (a *actor) cmdSetTransitions(t Transitions) {
+	t = t.clamped()
+	if a.gapless.Transitions == t {
+		return
+	}
+	a.gapless.Transitions = t
+	a.clearPrefetchState() // re-arm with the new settings
+	a.publish()
+}
+
+// preloadLead is how long before the end of a track its successor is opened. A
+// crossfade needs the rest of the current track to be read before it starts.
+func (a *actor) preloadLead() time.Duration {
+	lead := a.ctrl.preloadWindow
+	if fade := a.gapless.Crossfade; fade > 0 {
+		lead += fade + silenceAllowance
+	}
+	return lead
+}
+
+// prefetchLead leaves time to resolve the next URL before the preload.
+func (a *actor) prefetchLead() time.Duration {
+	if !a.gapless.Gapless || a.gapless.Crossfade == 0 {
+		return a.ctrl.prefetchWindow
+	}
+	return max(a.ctrl.prefetchWindow, a.preloadLead()+defaultPreloadWindow)
+}
+
+// fadeInto limits the crossfade to half of either track, so short tracks are
+// not faded in and out at the same time.
+func (a *actor) fadeInto(next model.Track) time.Duration {
+	fade := a.gapless.Crossfade
+	if cur, ok := a.q.Current(); ok && cur.Duration > 0 {
+		fade = min(fade, cur.Duration/2)
+	}
+	if next.Duration > 0 {
+		fade = min(fade, next.Duration/2)
+	}
+	return fade
+}
+
 // maybePreload opens the next track's audio shortly before the current track
 // ends and has it armed on the chain.
 func (a *actor) maybePreload(remaining time.Duration) {
 	g := &a.gapless
-	if g.chain == nil || g.preloading || g.armed != nil || remaining > a.ctrl.preloadWindow {
+	if !g.Gapless || g.chain == nil || g.preloading || g.armed != nil || remaining > a.preloadLead() {
 		return
 	}
 	next, ok := a.nextForPreload()
@@ -89,6 +158,7 @@ func (a *actor) maybePreload(remaining time.Duration) {
 		return
 	}
 	g.preloading = true
+	fade := a.fadeInto(next.track)
 	seq := a.prefetchSeq
 	urlPrefetched := a.prefetch.done
 	g.preload.start(a.ctx, &a.workers, func(ctx context.Context) {
@@ -105,7 +175,7 @@ func (a *actor) maybePreload(remaining time.Duration) {
 		if err != nil {
 			return // the regular start after EOF retries and reports errors
 		}
-		if !a.sendWorkerMsg(ctx, workerPreloaded{seq: seq, next: next, src: src}) {
+		if !a.sendWorkerMsg(ctx, workerPreloaded{seq: seq, next: next, src: src, fade: fade}) {
 			_ = src.Close()
 		}
 	})
@@ -160,7 +230,7 @@ func (a *actor) openPrerolledOnce(ctx context.Context, trackID string) (audio.So
 
 func (a *actor) handlePreloaded(m workerPreloaded) {
 	g := &a.gapless
-	if m.seq == a.prefetchSeq && g.armed == nil && g.chain != nil && g.chain.SetNext(m.src) {
+	if m.seq == a.prefetchSeq && g.armed == nil && g.chain != nil && g.chain.SetNext(m.src, m.fade) {
 		g.armed = &m.next
 		return
 	}
@@ -202,7 +272,7 @@ func (g *gaplessState) disarm() {
 // and with it an armed source, is up to the playback worker.
 func (g *gaplessState) reset() {
 	g.preload.cancelAsync()
-	*g = gaplessState{}
+	*g = gaplessState{Transitions: g.Transitions}
 }
 
 // checkSplice switches to the spliced track once its first sample is audible.

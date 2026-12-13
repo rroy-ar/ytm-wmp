@@ -55,10 +55,10 @@ func TestChainSplicesSourcesWithoutInsertingOrDroppingSamples(t *testing.T) {
 	second := &chunkSource{data: pcmOf(2, 50*FrameSize), chunk: 56}
 	var splices []time.Duration
 	chain := NewChain(first, func(at time.Duration) { splices = append(splices, at) })
-	if !chain.SetNext(second) {
+	if !chain.SetNext(second, 0) {
 		t.Fatal("SetNext = false, want true")
 	}
-	if chain.SetNext(&chunkSource{}) {
+	if chain.SetNext(&chunkSource{}, 0) {
 		t.Fatal("second SetNext = true, want false while one is armed")
 	}
 
@@ -76,7 +76,7 @@ func TestChainSplicesSourcesWithoutInsertingOrDroppingSamples(t *testing.T) {
 	if !isDone(chain) {
 		t.Fatal("Done not closed after the last source ended")
 	}
-	if chain.SetNext(&chunkSource{}) {
+	if chain.SetNext(&chunkSource{}, 0) {
 		t.Fatal("SetNext after the chain ended = true, want false")
 	}
 	if chain.Frames() != 50 {
@@ -96,7 +96,7 @@ func TestChainPadsPartialFrameBeforeSplice(t *testing.T) {
 	second := &chunkSource{data: pcmOf(2, FrameSize), chunk: 64}
 	var at time.Duration
 	chain := NewChain(first, func(d time.Duration) { at = d })
-	chain.SetNext(second)
+	chain.SetNext(second, 0)
 
 	got, err := io.ReadAll(chain)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestChainDoesNotSpliceOverFailedSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			next := &chunkSource{data: pcmOf(2, FrameSize), chunk: 64}
 			chain := NewChain(first, func(time.Duration) { t.Error("unexpected splice") })
-			chain.SetNext(next)
+			chain.SetNext(next, 0)
 			_, _ = io.ReadAll(chain)
 
 			err := EndError(chain, chain.Close())
@@ -145,7 +145,7 @@ func TestChainClearNext(t *testing.T) {
 	if chain.ClearNext() {
 		t.Fatal("ClearNext with nothing armed = true")
 	}
-	chain.SetNext(next)
+	chain.SetNext(next, 0)
 	if !chain.ClearNext() {
 		t.Fatal("ClearNext = false, want true")
 	}
@@ -160,7 +160,7 @@ func TestChainClearNext(t *testing.T) {
 
 	// Once the reader moved on, the armed source can no longer be taken back.
 	chain = NewChain(&chunkSource{data: pcmOf(1, FrameSize), chunk: 64}, nil)
-	chain.SetNext(&chunkSource{data: pcmOf(2, FrameSize), chunk: 64})
+	chain.SetNext(&chunkSource{data: pcmOf(2, FrameSize), chunk: 64}, 0)
 	_, _ = io.ReadFull(chain, make([]byte, 2*FrameSize))
 	if chain.ClearNext() {
 		t.Fatal("ClearNext after the splice = true, want false")

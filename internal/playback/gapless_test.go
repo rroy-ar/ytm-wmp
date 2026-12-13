@@ -1,9 +1,12 @@
 package playback
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -422,5 +425,130 @@ func TestGaplessStopAndPauseAroundSplice(t *testing.T) {
 	waitCondition(t, r.opener.last("b").isClosed)
 	if snap := r.ctrl.Snapshot(); snap.Track.ID != "b" || snap.Position != 0 {
 		t.Fatalf("after Stop: %q at %v, want b at 0", snap.Track.ID, snap.Position)
+	}
+}
+
+func TestGaplessOffStartsNextTrackRegularly(t *testing.T) {
+	r := newGaplessRig(t, WithTransitions(Transitions{Crossfade: 5 * time.Second}))
+	r.play("a", "b")
+	r.sink.setPosition(90 * time.Second)
+	waitCondition(t, func() bool { return r.resolver.resolvedTarget("b") > 0 }) // the URL is still prefetched
+	time.Sleep(20 * time.Millisecond)
+	if got := r.opener.ids(); got != "a" {
+		t.Fatalf("opened %q before the end of a, want only a", got)
+	}
+	r.opener.last("a").finish()
+	waitTrackPlaying(t, r.ctrl, "b")
+	if got := r.sink.plays.Load(); got != 2 {
+		t.Fatalf("sink.Play calls = %d, want 2", got)
+	}
+}
+
+func TestSetTransitionsAppliesToCurrentTrack(t *testing.T) {
+	r := newGaplessRig(t)
+	if got := r.ctrl.Snapshot().Transitions; got != (Transitions{Gapless: true}) {
+		t.Fatalf("default transitions = %+v, want gapless without crossfade", got)
+	}
+	r.play("a", "b")
+	r.armNext("b")
+	armed := r.opener.last("b")
+
+	r.ctrl.Send(SetTransitions{Transitions{}})
+	waitCondition(t, armed.isClosed)
+	if r.sink.chain.Load().HasNext() {
+		t.Fatal("next track still armed after turning gapless off")
+	}
+
+	r.ctrl.Send(SetTransitions{Transitions{Gapless: true, Crossfade: time.Minute}})
+	waitCondition(t, func() bool { return r.ctrl.Snapshot().Transitions.Gapless })
+	if got := r.ctrl.Snapshot().Transitions.Crossfade; got != MaxCrossfade {
+		t.Fatalf("crossfade = %v, want it capped at %v", got, MaxCrossfade)
+	}
+	r.armNext("b")
+}
+
+func TestCrossfadePreloadsEarlier(t *testing.T) {
+	const pos = 72 * time.Second // of 100s: outside the gapless window
+	for _, fade := range []time.Duration{0, 5 * time.Second} {
+		r := newGaplessRig(t, WithTransitions(Transitions{Gapless: true, Crossfade: fade}))
+		r.play("a", "b")
+		r.sink.setPosition(pos)
+		waitCondition(t, func() bool { return r.resolver.resolvedTarget("b") > 0 })
+		if fade > 0 {
+			waitCondition(t, func() bool { return r.opener.last("b") != nil })
+			continue
+		}
+		time.Sleep(20 * time.Millisecond)
+		if r.opener.last("b") != nil {
+			t.Fatal("gapless without crossfade preloaded 28s before the end")
+		}
+	}
+}
+
+// pcmSource is a finite in-memory track.
+type pcmSource struct {
+	r      *bytes.Reader
+	read   atomic.Int64
+	done   chan struct{}
+	closed sync.Once
+}
+
+func (s *pcmSource) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	s.read.Add(int64(n))
+	return n, err
+}
+
+func (s *pcmSource) Close() error          { s.closed.Do(func() { close(s.done) }); return nil }
+func (s *pcmSource) Err() error            { return nil }
+func (s *pcmSource) Frames() int64         { return s.read.Load() / audio.FrameSize }
+func (s *pcmSource) Done() <-chan struct{} { return s.done }
+
+type pcmOpener map[string][]byte
+
+func (o pcmOpener) Open(_ context.Context, url string, _ time.Duration) (audio.Source, error) {
+	pcm := o[url[strings.LastIndex(url, "/")+1:]]
+	return &pcmSource{r: bytes.NewReader(pcm), done: make(chan struct{})}, nil
+}
+
+func constantPCM(v float32, d time.Duration) []byte {
+	var frame [audio.FrameSize]byte
+	binary.LittleEndian.PutUint32(frame[:], math.Float32bits(v))
+	binary.LittleEndian.PutUint32(frame[4:], math.Float32bits(v))
+	return bytes.Repeat(frame[:], int(d*audio.SampleRate/time.Second))
+}
+
+func TestCrossfadeOverlapsTracksAndSkipsSilence(t *testing.T) {
+	// a has 6s of music and 2s of silence; b starts 2s before the music ends.
+	const fade, start = 2 * time.Second, 4 * time.Second
+	opener := pcmOpener{
+		"a": append(constantPCM(0.5, 6*time.Second), constantPCM(0, 2*time.Second)...),
+		"b": constantPCM(0.25, 8*time.Second),
+	}
+	sink := &capturingSink{fakeSink: newFakeSink()}
+	ctrl := NewController(newFakeResolver(), opener, sink,
+		WithTickInterval(2*time.Millisecond), WithTransitions(Transitions{Gapless: true, Crossfade: fade}))
+	ctx, cancel := context.WithCancel(context.Background())
+	go ctrl.Run(ctx)
+	defer func() { cancel(); waitDone(t, ctrl) }()
+
+	ctrl.Send(SetQueue{AutoPlay: true, Tracks: []model.Track{
+		{ID: "a", Duration: 8 * time.Second}, {ID: "b", Duration: 8 * time.Second},
+	}})
+	waitTrackPlaying(t, ctrl, "b")
+	if pos := ctrl.Snapshot().Position; pos > fade {
+		t.Fatalf("switched to b at %v, want it when the fade starts", pos)
+	}
+	waitState(t, ctrl, StateEnded)
+
+	if want := len(constantPCM(0, start+8*time.Second)); len(sink.pcm) != want {
+		t.Fatalf("captured %d bytes, want %d", len(sink.pcm), want)
+	}
+	at := func(d time.Duration) float32 {
+		off := int(d*audio.SampleRate/time.Second) * audio.FrameSize
+		return math.Float32frombits(binary.LittleEndian.Uint32(sink.pcm[off:]))
+	}
+	if a, mid, b := at(start-time.Millisecond), at(start+fade/2), at(start+fade); a != 0.5 || mid < 0.52 || mid > 0.54 || b != 0.25 {
+		t.Fatalf("levels before, during, after the fade = %v, %v, %v", a, mid, b)
 	}
 }

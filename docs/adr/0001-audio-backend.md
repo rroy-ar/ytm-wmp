@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-10-25 (updated after the Phase 1 spike)
 - Deciders: project owner
-- Related: plan decision D1, Phase 1
+- Related: plan decision D1, Phase 1; extended by ADR 0004 (gapless playback)
 
 ## Context
 

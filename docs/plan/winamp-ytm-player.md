@@ -3,9 +3,9 @@
 Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C partial (shade mode + double-size `D`
-button), and 6E partial (Linux MPRIS2 D-Bus media controls) are complete, and
+button), and 6E (Linux MPRIS2 D-Bus media controls and gapless playback) are complete, and
 `v0.1.0` / `v0.1.1` have shipped; remaining optional Phase 6 chunks (`region.txt`
-masks, 6D, gapless in 6E) and remaining Phase 7 hardening (20-skin `.wsz` corpus
+masks, 6D) and remaining Phase 7 hardening (20-skin `.wsz` corpus
 smoke check, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
@@ -121,7 +121,8 @@ Implemented and covered by tests:
   `MoveTracks`, `SortQueue`), request-generation tracking, seek-by-reopen
   (`baseOffset + sink.Position()`), zero-copy read-only `Snapshot.Queue`, URL
   prefetching, optional `RadioProvider` queue-end autoplay (with pre-EOF radio +
-  stream URL prefetching), and error taxonomy (`ErrToolMissing`,
+  stream URL prefetching), gapless track transitions (`gapless.go`, ADR 0004),
+  and error taxonomy (`ErrToolMissing`,
   `ErrStaleStream`, `ErrFFmpeg`, `ErrNetwork`, `ErrUnavailable`, `ErrCanceled`).
 - `internal/audio` runs ffmpeg with `f32le`, stereo, 48 kHz PCM (returning
   clean `io.EOF` on pipe teardown), logs `first_pcm_ms`, pipes through
@@ -143,7 +144,7 @@ Implemented and covered by tests:
 What is still missing:
 
 - Remaining optional Phase 6 fidelity chunks: `region.txt` polygon masks (rest
-  of 6C), skin browser/cursors (6D), and gapless playback (rest of 6E).
+  of 6C) and skin browser/cursors (6D).
 - Remaining Phase 7 hardening: real `.wsz` skin corpus smoke verification and
   README troubleshooting/known limitations (`v0.1.0` and `v0.1.1` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
@@ -206,7 +207,7 @@ JSON persistence), D8, D9 (`text.bmp` + TTF fallback), and D10.
 - A custom decoder for every BMP bit depth before the corpus proves it is needed.
 - InnerTube authentication/cookies until the public player is solid.
 - SQLite, an ORM, a dependency-injection container, or a message bus.
-- Gapless playback in v1 (deferred to optional Phase 6E; EQ DSP and
+- Gapless playback in v1 (shipped afterwards in Phase 6E; EQ DSP and
   spectrum/oscilloscope visualizers were subsequently shipped in Phase 6A–6B).
 - Heavy Go GUI/toolkit dependencies for clipboard or file dialogs (clipboard
   paste and the skin picker shell out to native OS utilities in
@@ -220,7 +221,7 @@ cmd/ytmctl/main.go           debug CLI (search, track, playlist, radio, artwork)
 internal/ui/                 Ebitengine Game, input, layout, main/EQ/vis/playlist/browser/settings/toasts
 internal/ui/skinview/        one-time sheet upload + SubImage/slider/glyph cache + Deallocate
 internal/skin/               pure .wsz/.zip/fs.FS/dir loader, sprite table, pledit/viscolor, fuzzing
-internal/playback/           actor Controller, queue, state machine, radio autoplay, error taxonomy
+internal/playback/           actor Controller, queue, state machine, gapless transitions, radio autoplay, error taxonomy
 internal/audio/              ffmpeg f32le Source, 10-band EQReader, VisRing/VisTapReader/FFT, EbitenSink
 internal/ytdlp/              yt-dlp -g stream resolver, bounded ExecRunner, 5h URL cache
 internal/model/              Track, StreamInfo, VideoID, IsVideoID, NormalizeTrackID, DefaultThumbnailURL
@@ -233,7 +234,7 @@ internal/store/              versioned atomic config.json, TrackRef queue, debou
 internal/m3u/                #EXTM3U parser and formatter for YouTube URLs/IDs
 internal/mpris/              pure-Go Linux MPRIS2 D-Bus server (org.mpris.MediaPlayer2)
 assets/dev-skin/             original loose BMPs; no copyrighted skins
-docs/adr/                    short decision records (0001, 0002, 0003)
+docs/adr/                    short decision records (0001-0004)
 ```
 
 `internal/app` and `internal/ui/screens` were sketched early on, but keeping
@@ -606,7 +607,11 @@ it cannot block the UI thread. Phase 6A–6B insert `audio.EQReader` and
 All implemented in Phase 2 (`internal/playback`):
 
 - EOF: implemented. The source records `io.EOF` and closes `Done()`; the actor
-  stops reading, tears down cleanly, and runs `AutoAdvance()`.
+  stops reading, lets the player drain its buffer, tears down cleanly, and runs
+  `AutoAdvance()`.
+- Gapless: implemented (`maybePreload`). `15s` before the end the next source is
+  opened, prerolled, and armed on the `audio.Chain` the player reads from; the
+  actor advances when the splice becomes audible. See ADR 0004.
 - Stale URL: implemented. If the source produced zero frames (`ErrNoAudio`),
   invalidate the cache entry via `Resolver.Forget` and retry once with a fresh
   URL.
@@ -616,7 +621,7 @@ All implemented in Phase 2 (`internal/playback`):
 - Position shown to the user = `baseOffset + sink.Position()` (clamped to
   `Duration`).
 - Prefetch: implemented (`maybePrefetch` ticks within `30s` of end of track
-  and resolves the next track's URL without opening audio).
+  and resolves the next track's URL; audio is opened later by the preload).
 - Error taxonomy: implemented (`ErrToolMissing`, `ErrStaleStream`, `ErrFFmpeg`,
   `ErrNetwork`, `ErrUnavailable`, and `ErrCanceled`, each mapped to a
   user-facing message via `ClassifyError`).
@@ -1110,13 +1115,14 @@ writes, schema migration.
   toggle (`1X` <-> `2X`, also `Ctrl+D`). Remaining in 6C: `region.txt` polygon
   masks and point-in-polygon hit testing.
 - 6D Skin browser/cursors; skin folder scanning; `.cur` if cheap.
-- **6E Gapless/MPRIS/media keys (Partial):** implemented Linux MPRIS2 D-Bus
+- **6E Gapless/MPRIS/media keys (Complete):** implemented Linux MPRIS2 D-Bus
   integration in `internal/mpris` (`org.mpris.MediaPlayer2.ytm_wmp` +
   `.instance<pid>` fallback) backed by `playback.Controller.Subscribe()` and
   wired into `cmd/ytm-wmp` behind `-mpris` (default `true`), supporting
   transport controls, `Seek`/`SetPosition`/`OpenUri`/`Quit`, track metadata &
   artwork, writable `LoopStatus`/`Shuffle`/`Volume`, and `PropertiesChanged`/
-  `Seeked` signals. Remaining in 6E: gapless playback.
+  `Seeked` signals. Gapless playback splices preloaded sources through
+  `audio.Chain` (ADR 0004), and natural track ends now play out the buffer.
 
 Each chunk must have a visible/audible demo and not regress v1.
 
@@ -1163,7 +1169,7 @@ limitations documented.
 | Alpha quirks in 32-bit BMPs | Medium | All-zero alpha -> opaque; test fixtures |
 | Text/Unicode in bitmap skins | Medium | Bitmap chrome + TTF fallback; explicit `?` last resort |
 | One-window limitation | Medium | Decide early; internal windows + snapping; document; transparent-canvas experiment only after v1 |
-| Scope creep (EQ/visualizer/gapless/account) | High | v1 checklist; Phase 6 modular chunks (6A–6C partial shipped after v1 core); gapless/MPRIS/account still deferred |
+| Scope creep (EQ/visualizer/gapless/account) | High | v1 checklist; Phase 6 modular chunks (6A–6C partial shipped after v1 core); account still deferred |
 | Cgo / X11 & GL build deps | Medium | Linux only (Windows/macOS out of scope); document X11/GL dev deps |
 | Legal/ToS | Medium | No bundled skins/content; personal-use docs; don't log/redistribute streams |
 | External tools in sandboxes | Medium | Startup checks; configurable paths; Flatpak notes |
@@ -1190,7 +1196,9 @@ limitations documented.
 - **Playback:** queue navigation/history/non-repeating shuffle bag/repeat modes,
   `RemoveIndices`, `MoveTrack`, `SortQueue`, `UpdateTrack` enrichment, zero-copy
   read-only `Snapshot.Queue`, seek-by-reopen, URL prefetching, `RadioProvider`
-  queue-end autoplay, stale-URL retry, error taxonomy, and 20-track-change
+  queue-end autoplay, gapless transitions (queue edits around the splice, repeat
+  one, radio, stale/failed preloads, short tracks, source leaks), stale-URL
+  retry, error taxonomy, and 20-track-change
   goroutine leak check.
 - **Skin loader & skinview:** directory and `.wsz`/`.zip`/`OpenBytes`/`OpenFS`
   loading, backslashes/nested paths, duplicate rejection, modern-skin rejection,
@@ -1212,9 +1220,10 @@ limitations documented.
 - **Audio:** f32le format contract, sink lifecycle, pause/resume, pause during
   resolve, teardown ordering, clean EOF (`io.EOF` on pipe teardown) vs. nonzero exit,
   explicit kill, 10-band biquad `EQReader` (peaking filters, preamp, bypass,
-  clipping), `VisRing`/`VisTapReader`/`ComputeSpectrum` FFT analyzer, and
+  clipping), `Chain` splicing/padding/teardown, `Preroll`, buffer drain, `VisRing`/`VisTapReader`/`ComputeSpectrum` FFT analyzer, and
   `EbitenSink` EQ/vis wiring.
-- **Opt-in live tests:** `YTM_WMP_LIVE_TEST=1` in `internal/playback` and
+- **Opt-in live tests:** `YTM_WMP_LIVE_TEST=1` in `internal/playback` (including a
+  byte-exact gapless check with real ffmpeg over local HTTP) and
   `YTM_LIVE=1` in `internal/catalog/ytdlp` and `internal/catalog/ytmusic`.
 - `go test -race ./...` and `go vet ./...` pass. Building Ebitengine tests
   requires X11/GL development headers (documented in the README).
@@ -1277,6 +1286,11 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `b99c5b6` feat(playback): gapless track transitions
+- `f56da06` fix(audio): stop dropping the first 20ms of every track
+- `bb56285` feat(audio): add Chain and Preroll for sample-accurate source splicing
+- `2f87b9b` fix(audio): play out the buffered tail when a track ends naturally
+- `2ccfbe1` refactor(main,docs): simplify startup wiring with shared helpers and document quality refactor
 - `1f42339` refactor(ytmusic): split ytmusic.go into wire/extract/metadata/client, adopt ttlcache and catalog.PickThumbnail, check HTTP status before body read
 - `f5bef6d` refactor(catalog): hoist PickThumbnail/ClampLimit, tighten Searcher emitIfCurrent & routing, guard stale generations in browser
 - `8a36ba0` refactor(catalog,ytdlp): extract ttlcache and executil, add default timeouts, %w wrapping, and SearchCollections cache
@@ -1390,5 +1404,5 @@ Recent trail as of this update (newest first):
 
 Next up is the remaining Phase 7 hardening (multi-skin `.wsz` corpus smoke
 testing and README troubleshooting/known limitations) plus remaining optional
-Phase 6 fidelity chunks (`region.txt` polygon masks in 6C, 6D skin
-browser/cursors, and gapless playback in 6E).
+Phase 6 fidelity chunks (`region.txt` polygon masks in 6C and 6D skin
+browser/cursors).

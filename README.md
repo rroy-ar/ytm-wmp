@@ -51,6 +51,7 @@ https://github.com/user-attachments/assets/2e086a2c-362f-47a4-88af-98e7b9c72803
 
 ### Audio & DSP
 - **Low-latency `ffmpeg` PCM pipe** (`f32le`, 48 kHz stereo) into `ebiten/v2/audio` with 5-hour stream URL caching, next-track prefetching, and automatic stale-URL retry.
+- **Gapless playback**: the next track is opened ahead of time and spliced sample-accurately into the running stream, including shuffle, repeat, and radio autoplay.
 - **Live 10-band peaking biquad Equalizer + preamp** wired directly into the audio pipeline with bypass, clipping protection, presets, and `eq.json` persistence.
 - **Real-time `viscolor.txt` Visualizer** powered by a 1024-point Hann-windowed FFT (click the visualizer box to cycle **Spectrum → Oscilloscope → Off**).
 
@@ -314,10 +315,11 @@ flowchart LR
 
     subgraph AudioPipe["Real-Time Audio Pipeline (48 kHz Stereo f32le)"]
         FFmpeg["ffmpeg Subprocess stdout"]
+        Chain["Chain (Gapless Splice)"]
         EQ["EQReader (10-Band Biquad + Preamp)"]
         Vis["VisTapReader (VisRing -> 1024-pt Hann FFT)"]
         Sink["EbitenSink (ebiten/v2/audio)"]
-        FFmpeg --> EQ --> Vis --> Sink
+        FFmpeg --> Chain --> EQ --> Vis --> Sink
     end
 
     Update -- "Sealed Commands" --> State
@@ -343,7 +345,8 @@ stateDiagram-v2
     Paused --> Seeking : Seek
     Seeking --> Playing : New Source Ready
     Seeking --> Error : Open Failed
-    Playing --> Ended : Clean stdout EOF
+    Playing --> Playing : Gapless advance (next track preloaded)
+    Playing --> Ended : Clean stdout EOF, nothing preloaded
     Ended --> Resolving : Next Track / Repeat / Radio Autoplay
     Ended --> Idle : Queue Exhausted
     Playing --> Idle : Stop (kills ffmpeg, resets position)
@@ -364,6 +367,7 @@ Architectural Decision Records live in [`docs/adr/`](docs/adr/). Summary of the 
 | **Audio Backend** ([ADR 0001](docs/adr/0001-audio-backend.md)) | `ebiten/v2/audio` consuming `f32le` 48 kHz stereo PCM from `ffmpeg` | Avoids fighting over two audio stacks (`beep`/`oto` + Ebitengine). Pausing keeps the pipe warm for instant resume; seeking reopens `ffmpeg` at `-ss` cleanly since stdout pipes aren't seekable. |
 | **Window Model** ([ADR 0002](docs/adr/0002-single-window-model.md)) | Single OS window with a docked/stacked Winamp rack | Ebitengine owns one OS window per process. Resizing only on discrete panel/shade/scale toggles avoids X11/Wayland compositor flicker and keeps hit-testing simple and deterministic. |
 | **Concurrency & Catalog Split** ([ADR 0003](docs/adr/0003-playback-actor-and-catalog-split.md)) | Single playback actor + separate `catalog` and `ytdlp` packages | Eliminates scattered locks and deadlocks during audio teardown. Isolates YouTube signature/format churn (`yt-dlp -g`) from fast catalog browsing (InnerTube `WEB_REMIX`). |
+| **Gapless Playback** ([ADR 0004](docs/adr/0004-gapless-playback.md)) | Splice consecutive `ffmpeg` sources under a single running player | Keeps the device, EQ filters, and visualizer running across tracks; the UI switches tracks when the splice is actually heard, not when it is buffered. |
 | **Skin Parser** | Pure-Go `internal/skin` with zero GPU imports | Allows fast offline unit tests and `FuzzSkinOpen` fuzzing over untrusted `.wsz` archives with strict byte, pixel, and ZIP-entry caps. |
 | **UI Architecture** | Immediate-mode hit testing (`Pointer`) | Classic Winamp chrome consists of fixed sprite rects with a handful of states; a retained UI framework would add complexity without benefit. |
 | **Persistence** | Versioned JSON (`config.json`, `eq.json`) with atomic temp-file rename + 500 ms debounce | Config and queue metadata are small; SQLite is unnecessary. Signed stream URLs are never persisted to disk. |
@@ -402,7 +406,7 @@ packaging/
 └── install.sh             # User/system install & uninstall script
 Makefile                   # build, test, check, install, uninstall targets
 docs/
-├── adr/                   # Architecture Decision Records (0001–0003)
+├── adr/                   # Architecture Decision Records (0001–0004)
 └── plan/                  # Detailed design & execution plan
 ```
 
@@ -413,6 +417,7 @@ docs/
 ### Ready Today
 - Full classic Winamp 2.x `.wsz` skin rendering (Main, Equalizer, Playlist, WindowShade, `1X`–`2X` scaling, hot-reload).
 - Pure-Go YouTube Music InnerTube catalog (Songs, Playlists, Albums, Artists, Up Next Radio) + `yt-dlp` fallback.
+- Gapless track transitions.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.
 - Linux MPRIS2 D-Bus media controls (media keys, `playerctl`, desktop widgets, metadata, seeking, volume, shuffle/repeat).
 - Multi-track queue with shuffle bag, repeat modes, history, M3U import/export, and atomic `config.json` persistence.
@@ -421,7 +426,6 @@ docs/
 - [ ] `region.txt` polygon window masks for irregularly shaped classic skins.
 - [ ] Custom `.cur` cursor support.
 - [ ] MilkDrop visualizer support.
-- [ ] Gapless playback.
 
 ### Explicit Non-Goals
 - **Windows / macOS support** — targeted strictly at Linux (X11 / Wayland).

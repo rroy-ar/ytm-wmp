@@ -1289,6 +1289,9 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `4e7be1d` refactor(playback,ui): drop the gapless switch, keep only crossfade
+- `15fc14d` test(audio): start the crossfade read-ahead before checking on it
+- `948c3c5` docs: record crossfade and transition settings
 - `c69ae1c` feat(ui): add gapless and crossfade controls to Settings
 - `13dc1eb` feat(playback): add crossfade and make transitions configurable
 - `f5a5ffe` test(playback): wait for the active Play call before finishing it

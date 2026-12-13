@@ -870,6 +870,11 @@ func (s *fakeSink) Play(ctx context.Context, _ audio.Source) error {
 	s.mu.Lock()
 	s.finishCh = ch
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.finishCh = nil
+		s.mu.Unlock()
+	}()
 
 	select {
 	case <-ctx.Done():
@@ -879,14 +884,19 @@ func (s *fakeSink) Play(ctx context.Context, _ audio.Source) error {
 	}
 }
 
+// finishCurrent ends the active Play call. The controller reports StatePlaying
+// just before it calls Play, so wait for the call instead of losing the signal.
 func (s *fakeSink) finishCurrent(err error) {
-	s.mu.Lock()
-	ch := s.finishCh
-	s.mu.Unlock()
-	if ch != nil {
-		select {
-		case ch <- err:
-		default:
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		ch := s.finishCh
+		s.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- err:
+			default:
+			}
+			return
 		}
 	}
 }

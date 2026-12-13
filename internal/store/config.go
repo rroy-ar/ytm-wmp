@@ -36,6 +36,9 @@ const (
 
 	// DefaultCacheMaxMB is the default artwork disk cache cap in megabytes.
 	DefaultCacheMaxMB = 256
+
+	// MaxCrossfadeSec matches playback.MaxCrossfade.
+	MaxCrossfadeSec = 12
 	// DefaultSaveDebounce is how long UI state changes wait before flushing.
 	DefaultSaveDebounce = 500 * time.Millisecond
 )
@@ -180,6 +183,8 @@ type Config struct {
 	Shuffle       bool                   `json:"shuffle,omitempty"`
 	Repeat        string                 `json:"repeat"`
 	Autoplay      bool                   `json:"autoplay"`
+	Gapless       bool                   `json:"gapless"`
+	CrossfadeSec  int                    `json:"crossfade_sec"`
 	LastSearch    string                 `json:"last_search,omitempty"`
 	ToolPaths     ToolPaths              `json:"tool_paths,omitempty"`
 }
@@ -199,6 +204,7 @@ func DefaultConfig() Config {
 		QueueIndex: -1,
 		Repeat:     RepeatOff,
 		Autoplay:   true,
+		Gapless:    true,
 	}
 }
 
@@ -260,6 +266,8 @@ func Sanitize(cfg Config) Config {
 	} else if cfg.BufferMs > 5000 {
 		cfg.BufferMs = 5000
 	}
+
+	cfg.CrossfadeSec = min(max(cfg.CrossfadeSec, 0), MaxCrossfadeSec)
 
 	if cfg.CacheMaxMB < 0 {
 		cfg.CacheMaxMB = 0

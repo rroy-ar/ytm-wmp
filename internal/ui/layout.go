@@ -124,6 +124,9 @@ const (
 	WidgetSettingsSkinDev      = "settings.skin.dev"
 	WidgetSettingsScale        = "settings.scale"
 	WidgetSettingsBuffer       = "settings.buffer"
+	WidgetSettingsGapless      = "settings.gapless"
+	WidgetSettingsFadeDown     = "settings.crossfade.down"
+	WidgetSettingsFadeUp       = "settings.crossfade.up"
 	WidgetSettingsCacheEdit    = "settings.cache.edit"
 	WidgetSettingsCacheMax     = "settings.cache.max"
 	WidgetSettingsCachePrune   = "settings.cache.prune"
@@ -205,24 +208,27 @@ var (
 	BrowserAutoplayBounds  = image.Rect(135, 210, 185, 228)
 	ArtModalBounds         = image.Rect(38, 8, 238, 208)
 
-	SettingsSkinPickBounds     = image.Rect(190, 16, 230, 31)
-	SettingsSkinDevBounds      = image.Rect(233, 16, 269, 31)
-	SettingsScaleBounds        = image.Rect(6, 50, 126, 67)
-	SettingsBufferBounds       = image.Rect(132, 50, 269, 67)
-	SettingsCacheEditBounds    = image.Rect(228, 73, 269, 88)
-	SettingsCacheMaxBounds     = image.Rect(6, 103, 120, 120)
-	SettingsCachePruneBounds   = image.Rect(124, 103, 194, 120)
-	SettingsCacheClearBounds   = image.Rect(198, 103, 269, 120)
-	SettingsYTDLPEditBounds    = image.Rect(192, 126, 232, 141)
-	SettingsYTDLPClrBounds     = image.Rect(235, 126, 269, 141)
-	SettingsFFmpegEditBounds   = image.Rect(192, 163, 232, 178)
-	SettingsFFmpegClrBounds    = image.Rect(235, 163, 269, 178)
-	SettingsRecheckBounds      = image.Rect(6, 206, 118, 226)
-	SettingsCloseBounds        = image.Rect(210, 206, 269, 226)
-	SettingsInlineInputBounds  = image.Rect(6, 182, 164, 199)
-	SettingsInlineApplyBounds  = image.Rect(166, 182, 202, 199)
-	SettingsInlinePasteBounds  = image.Rect(204, 182, 240, 199)
-	SettingsInlineCancelBounds = image.Rect(242, 182, 269, 199)
+	SettingsSkinPickBounds      = image.Rect(190, 16, 230, 31)
+	SettingsSkinDevBounds       = image.Rect(233, 16, 269, 31)
+	SettingsScaleBounds         = image.Rect(6, 48, 126, 65)
+	SettingsBufferBounds        = image.Rect(132, 48, 269, 65)
+	SettingsGaplessBounds       = image.Rect(6, 67, 126, 84)
+	SettingsCrossfadeDownBounds = image.Rect(132, 67, 148, 84)
+	SettingsCrossfadeUpBounds   = image.Rect(253, 67, 269, 84)
+	SettingsCacheEditBounds     = image.Rect(228, 88, 269, 103)
+	SettingsCacheMaxBounds      = image.Rect(6, 118, 120, 135)
+	SettingsCachePruneBounds    = image.Rect(124, 118, 194, 135)
+	SettingsCacheClearBounds    = image.Rect(198, 118, 269, 135)
+	SettingsYTDLPEditBounds     = image.Rect(192, 140, 232, 155)
+	SettingsYTDLPClrBounds      = image.Rect(235, 140, 269, 155)
+	SettingsFFmpegEditBounds    = image.Rect(192, 177, 232, 192)
+	SettingsFFmpegClrBounds     = image.Rect(235, 177, 269, 192)
+	SettingsRecheckBounds       = image.Rect(6, 212, 118, 229)
+	SettingsCloseBounds         = image.Rect(210, 212, 269, 229)
+	SettingsInlineInputBounds   = image.Rect(6, 194, 164, 211)
+	SettingsInlineApplyBounds   = image.Rect(166, 194, 202, 211)
+	SettingsInlinePasteBounds   = image.Rect(204, 194, 240, 211)
+	SettingsInlineCancelBounds  = image.Rect(242, 194, 269, 211)
 )
 
 // placement is a sprite name and its destination in logical coordinates.

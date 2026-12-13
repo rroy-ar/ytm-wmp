@@ -33,6 +33,8 @@ func TestDefaultConfigAndRoundTrip(t *testing.T) {
 	cfg.Balance = -0.25
 	cfg.Scale = 2
 	cfg.BufferMs = 200
+	cfg.Gapless = false
+	cfg.CrossfadeSec = 7
 	cfg.CacheDir = "/tmp/art"
 	cfg.CacheMaxMB = 128
 	cfg.Windows[WindowMain] = WindowState{Visible: true, Shaded: true}
@@ -90,6 +92,9 @@ func TestDefaultConfigAndRoundTrip(t *testing.T) {
 	if !loaded.BrowserMode || !loaded.TimeRemaining || !loaded.Shuffle || loaded.Repeat != RepeatAll || loaded.Autoplay {
 		t.Fatalf("loaded playback flags = %+v", loaded)
 	}
+	if loaded.Gapless || loaded.CrossfadeSec != 7 {
+		t.Fatalf("loaded transitions = gapless %v, crossfade %d", loaded.Gapless, loaded.CrossfadeSec)
+	}
 	if loaded.LastSearch != "daft punk" || loaded.ToolPaths != cfg.ToolPaths {
 		t.Fatalf("loaded search/tools = %+v", loaded)
 	}
@@ -112,7 +117,7 @@ func TestMigrateV0AndRejectFutureVersion(t *testing.T) {
 	if cfg.Version != CurrentVersion {
 		t.Fatalf("Version = %d, want %d", cfg.Version, CurrentVersion)
 	}
-	if cfg.Volume != 1.0 || !cfg.Autoplay || cfg.Scale != 1 {
+	if cfg.Volume != 1.0 || !cfg.Autoplay || cfg.Scale != 1 || !cfg.Gapless || cfg.CrossfadeSec != 0 {
 		t.Fatalf("v0 defaults not preserved: %+v", cfg)
 	}
 	if cfg.Repeat != RepeatOne {

@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 
+	"github.com/rroy-ar/ytm-wmp/internal/playback"
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
 	"github.com/rroy-ar/ytm-wmp/internal/ui/skinview"
@@ -320,6 +321,38 @@ func (g *Game) cycleBufferMs() {
 	}
 }
 
+func (g *Game) toggleGapless() {
+	t := g.snap.Transitions
+	t.Gapless = !t.Gapless
+	g.setTransitions(t)
+}
+
+// stepCrossfade changes the crossfade by whole seconds. Choosing a longer one
+// also turns gapless on, which it depends on.
+func (g *Game) stepCrossfade(delta time.Duration) {
+	t := g.snap.Transitions
+	t.Crossfade = min(max(t.Crossfade+delta, 0), playback.MaxCrossfade)
+	if delta > 0 {
+		t.Gapless = true
+	}
+	g.setTransitions(t)
+}
+
+func (g *Game) setTransitions(t playback.Transitions) {
+	if g.ctrl == nil || t == g.snap.Transitions {
+		return
+	}
+	g.ctrl.Send(playback.SetTransitions{Transitions: t})
+	g.markConfigDirty()
+}
+
+func crossfadeLabel(t playback.Transitions) string {
+	if t.Crossfade == 0 {
+		return "CROSSFADE: OFF"
+	}
+	return fmt.Sprintf("CROSSFADE: %ds", t.Crossfade/time.Second)
+}
+
 func (g *Game) cycleCacheMaxMB() {
 	g.cacheMaxMB = cycleIntPreset(g.cacheMaxMB, cacheMaxPresets)
 	g.markConfigDirty()
@@ -453,6 +486,9 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 		Widget{ID: WidgetSettingsSkinDev, Bounds: offsetRect(SettingsSkinDevBounds, dy)},
 		Widget{ID: WidgetSettingsScale, Bounds: offsetRect(SettingsScaleBounds, dy)},
 		Widget{ID: WidgetSettingsBuffer, Bounds: offsetRect(SettingsBufferBounds, dy)},
+		Widget{ID: WidgetSettingsGapless, Bounds: offsetRect(SettingsGaplessBounds, dy)},
+		Widget{ID: WidgetSettingsFadeDown, Bounds: offsetRect(SettingsCrossfadeDownBounds, dy)},
+		Widget{ID: WidgetSettingsFadeUp, Bounds: offsetRect(SettingsCrossfadeUpBounds, dy)},
 		Widget{ID: WidgetSettingsCacheEdit, Bounds: offsetRect(SettingsCacheEditBounds, dy)},
 		Widget{ID: WidgetSettingsCacheMax, Bounds: offsetRect(SettingsCacheMaxBounds, dy)},
 		Widget{ID: WidgetSettingsCachePrune, Bounds: offsetRect(SettingsCachePruneBounds, dy)},
@@ -476,7 +512,7 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 }
 
 func settingsWidgetsAt(dy int, editing bool) []Widget {
-	return appendSettingsWidgets(make([]Widget, 0, 18), dy, editing)
+	return appendSettingsWidgets(make([]Widget, 0, 21), dy, editing)
 }
 
 func (g *Game) onSettingsClick(id string) bool {
@@ -493,6 +529,15 @@ func (g *Game) onSettingsClick(id string) bool {
 		return true
 	case WidgetSettingsBuffer:
 		g.cycleBufferMs()
+		return true
+	case WidgetSettingsGapless:
+		g.toggleGapless()
+		return true
+	case WidgetSettingsFadeDown:
+		g.stepCrossfade(-time.Second)
+		return true
+	case WidgetSettingsFadeUp:
+		g.stepCrossfade(time.Second)
 		return true
 	case WidgetSettingsCacheEdit:
 		g.startSettingsEdit(editTargetCacheDir, g.cacheDir)
@@ -563,15 +608,28 @@ func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 	}
 	g.drawToggleButtonRect(screen, offsetRect(SettingsBufferBounds, topY), WidgetSettingsBuffer, bufLabel, g.bufferMs > 0)
 
-	// 3. Artwork Cache.
-	vector.DrawFilledRect(screen, 4, float32(71+topY), 267, 51, colSurfaceBg, false)
+	// 3. Track transitions.
+	trans := g.snap.Transitions
+	gaplessLabel := "GAPLESS: OFF"
+	if trans.Gapless {
+		gaplessLabel = "GAPLESS: ON"
+	}
+	g.drawToggleButtonRect(screen, offsetRect(SettingsGaplessBounds, topY), WidgetSettingsGapless, gaplessLabel, trans.Gapless)
+	down, up := offsetRect(SettingsCrossfadeDownBounds, topY), offsetRect(SettingsCrossfadeUpBounds, topY)
+	fadeRect := image.Rect(down.Max.X+1, down.Min.Y, up.Min.X-1, down.Max.Y)
+	g.drawButtonRect(screen, down, WidgetSettingsFadeDown, "-")
+	g.drawToggleButtonRect(screen, fadeRect, "", crossfadeLabel(trans), trans.Gapless && trans.Crossfade > 0)
+	g.drawButtonRect(screen, up, WidgetSettingsFadeUp, "+")
+
+	// 4. Artwork Cache.
+	vector.DrawFilledRect(screen, 4, float32(86+topY), 267, 51, colSurfaceBg, false)
 	dirText := g.cacheDir
 	if dirText == "" {
 		dirText = "(disabled)"
 	}
-	ebitenutil.DebugPrintAt(screen, "CACHE: "+truncateRunes(dirText, 27), 8, 73+topY)
+	ebitenutil.DebugPrintAt(screen, "CACHE: "+truncateRunes(dirText, 27), 8, 88+topY)
 	usedMB := float64(g.cacheBytes) / (1024 * 1024)
-	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("USED: %d files (%.1f MB)", g.cacheFiles, usedMB), 8, 87+topY)
+	ebitenutil.DebugPrintAt(screen, fmt.Sprintf("USED: %d files (%.1f MB)", g.cacheFiles, usedMB), 8, 102+topY)
 	g.drawButtonRect(screen, offsetRect(SettingsCacheEditBounds, topY), WidgetSettingsCacheEdit, "EDIT")
 	maxLabel := "MAX: UNLIM"
 	if g.cacheMaxMB > 0 {
@@ -581,9 +639,9 @@ func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 	g.drawButtonRect(screen, offsetRect(SettingsCachePruneBounds, topY), WidgetSettingsCachePrune, "PRUNE")
 	g.drawButtonRect(screen, offsetRect(SettingsCacheClearBounds, topY), WidgetSettingsCacheClear, "CLEAR")
 
-	// 4. Dependencies (yt-dlp & ffmpeg).
-	g.drawToolStatusRow(screen, 124+topY, g.ytdlpStatus, offsetRect(SettingsYTDLPEditBounds, topY), WidgetSettingsYTDLPEdit, offsetRect(SettingsYTDLPClrBounds, topY), WidgetSettingsYTDLPClr)
-	g.drawToolStatusRow(screen, 161+topY, g.ffmpegStatus, offsetRect(SettingsFFmpegEditBounds, topY), WidgetSettingsFFmpegEdit, offsetRect(SettingsFFmpegClrBounds, topY), WidgetSettingsFFmpegClr)
+	// 5. Dependencies (yt-dlp & ffmpeg).
+	g.drawToolStatusRow(screen, 138+topY, g.ytdlpStatus, offsetRect(SettingsYTDLPEditBounds, topY), WidgetSettingsYTDLPEdit, offsetRect(SettingsYTDLPClrBounds, topY), WidgetSettingsYTDLPClr)
+	g.drawToolStatusRow(screen, 175+topY, g.ffmpegStatus, offsetRect(SettingsFFmpegEditBounds, topY), WidgetSettingsFFmpegEdit, offsetRect(SettingsFFmpegClrBounds, topY), WidgetSettingsFFmpegClr)
 
 	// Inline path editor overlay when editing cache/yt-dlp/ffmpeg.
 	if g.editTarget != editTargetNone {
@@ -595,7 +653,7 @@ func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 		g.drawButtonRect(screen, offsetRect(SettingsInlineCancelBounds, topY), WidgetSettingsInlineCancel, "ESC")
 	}
 
-	// 5. Bottom actions.
+	// 6. Bottom actions.
 	recheckLabel := "RECHECK TOOLS"
 	if g.toolChecking() {
 		recheckLabel = "CHECKING..."

@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -38,33 +37,12 @@ import (
 const (
 	// defaultTarget keeps the PoC's one track when launched with no flags so a
 	// bare `go run ./cmd/ytm-wmp` still demonstrates playback immediately.
-	defaultTarget = "0wRYvsfhsR8"
-	devSkinPath   = "assets/dev-skin"
+	defaultTarget          = "0wRYvsfhsR8"
+	devSkinPath            = "assets/dev-skin"
+	startupPlaylistTimeout = 15 * time.Second
 )
 
 var version = "dev"
-
-type dynamicOpener struct {
-	mu     sync.RWMutex
-	ffmpeg string
-}
-
-func (o *dynamicOpener) SetFFmpeg(path string) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		path = "ffmpeg"
-	}
-	o.mu.Lock()
-	o.ffmpeg = path
-	o.mu.Unlock()
-}
-
-func (o *dynamicOpener) Open(ctx context.Context, streamURL string, offset time.Duration) (audio.Source, error) {
-	o.mu.RLock()
-	bin := o.ffmpeg
-	o.mu.RUnlock()
-	return (audio.Opener{FFmpeg: bin}).Open(ctx, streamURL, offset)
-}
 
 func main() {
 	if err := run(); err != nil {
@@ -169,22 +147,26 @@ func run() error {
 		go func() { _ = artCache.PruneDisk(maxBytes) }()
 	}
 
-	opener := &dynamicOpener{ffmpeg: ffmpegBin}
+	opener := audio.NewDynamicOpener(ffmpegBin)
 	sink := audio.NewEbitenSink()
 	if cfg.BufferMs > 0 {
 		sink.SetBufferSize(time.Duration(cfg.BufferMs) * time.Millisecond)
+	}
+
+	tracks, queueIdx, err := resolveStartupQueue(ctx, cat, urlFlags, flag.Args(), *playlistFlag, *queryFlag, cfg, configExisted)
+	if err != nil {
+		return err
 	}
 
 	autoplay := cfg.Autoplay
 	if explicitFlags["autoplay"] {
 		autoplay = *autoplayFlag
 	}
-	ctrl := playback.NewController(resolver, opener, sink, controllerOptions(cat, autoplay)...)
-
-	tracks, queueIdx, err := resolveStartupQueue(ctx, cat, urlFlags, flag.Args(), *playlistFlag, *queryFlag, cfg, configExisted)
-	if err != nil {
-		return err
-	}
+	ctrlOpts := append(
+		controllerOptions(cat, autoplay),
+		playback.WithInitialState(tracks, queueIdx, cfg.Volume, cfg.Shuffle, playback.ParseRepeatMode(cfg.Repeat), false),
+	)
+	ctrl := playback.NewController(resolver, opener, sink, ctrlOpts...)
 
 	var ytFallback *catalogytdlp.Client
 	if catalogName != "ytdlp" {
@@ -251,9 +233,8 @@ func run() error {
 		}
 	}
 
-	applyInitialPlaybackState(ctrl, cfg, tracks, queueIdx)
-
-	winW, winH := ui.ScaledWindowSize(ui.WindowWidth, initialCanvasHeight(cfg), cfg.Scale)
+	_, logicalH := game.Layout(0, 0)
+	winW, winH := ui.ScaledWindowSize(ui.WindowWidth, logicalH, cfg.Scale)
 	ebiten.SetWindowTitle("ytm-wmp")
 	ebiten.SetWindowSize(winW, winH)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)
@@ -333,7 +314,9 @@ func resolveStartupQueue(ctx context.Context, cat catalog.Catalog, flagTargets, 
 			}
 			explicit = append(explicit, plTracks...)
 		} else if cat != nil {
-			plTracks, err := cat.Playlist(ctx, playlistTarget)
+			plCtx, plCancel := context.WithTimeout(ctx, startupPlaylistTimeout)
+			plTracks, err := cat.Playlist(plCtx, playlistTarget)
+			plCancel()
 			if err != nil {
 				return nil, 0, fmt.Errorf("loading playlist %q: %w", playlistTarget, err)
 			}
@@ -357,51 +340,6 @@ func resolveStartupQueue(ctx context.Context, cat catalog.Catalog, flagTargets, 
 	return []model.Track{{ID: defaultTarget}}, 0, nil
 }
 
-func applyInitialPlaybackState(ctrl *playback.Controller, cfg store.Config, tracks []model.Track, index int) {
-	if ctrl == nil {
-		return
-	}
-	ctrl.Send(playback.SetVolume{Volume: cfg.Volume})
-	ctrl.Send(playback.SetShuffle{Enabled: cfg.Shuffle})
-	ctrl.Send(playback.SetRepeat{Mode: parseRepeatMode(cfg.Repeat)})
-	if len(tracks) > 0 {
-		ctrl.Send(playback.SetQueue{Tracks: tracks, Index: index})
-	}
-}
-
-func parseRepeatMode(s string) playback.RepeatMode {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case store.RepeatAll:
-		return playback.RepeatAll
-	case store.RepeatOne:
-		return playback.RepeatOne
-	default:
-		return playback.RepeatOff
-	}
-}
-
-func initialCanvasHeight(cfg store.Config) int {
-	h := ui.MainWindowHeight
-	if cfg.Windows[store.WindowMain].Shaded {
-		h = ui.ShadeWindowHeight
-	}
-	if cfg.Windows[store.WindowEQ].Visible {
-		if cfg.Windows[store.WindowEQ].Shaded {
-			h += ui.ShadeWindowHeight
-		} else {
-			h += ui.EQWindowHeight
-		}
-	}
-	if cfg.Windows[store.WindowPlaylist].Visible {
-		if cfg.Windows[store.WindowPlaylist].Shaded {
-			h += ui.ShadeWindowHeight
-		} else {
-			h += ui.PlaylistHeight
-		}
-	}
-	return h
-}
-
 func controllerOptions(cat catalog.Catalog, autoplay bool) []playback.Option {
 	radio, ok := cat.(playback.RadioProvider)
 	if !ok || radio == nil {
@@ -423,11 +361,6 @@ func newCatalog(backend, ytdlpPath string) (catalog.Catalog, string, error) {
 	default:
 		return nil, "", fmt.Errorf("unknown catalog backend %q (want ytmusic or ytdlp)", backend)
 	}
-}
-
-func startupTracks(ctx context.Context, cat catalog.Catalog, flagTargets, extra []string, playlistTarget, initialQuery string) ([]model.Track, error) {
-	tracks, _, err := resolveStartupQueue(ctx, cat, flagTargets, extra, playlistTarget, initialQuery, store.DefaultConfig(), false)
-	return tracks, err
 }
 
 func userConfigPath(name string) string {
@@ -497,14 +430,6 @@ func explicitTracks(flagTargets, extra []string) []model.Track {
 		if id := model.NormalizeTrackID(arg); id != "" {
 			tracks = append(tracks, model.Track{ID: id})
 		}
-	}
-	return tracks
-}
-
-func initialTracks(flagTargets, extra []string) []model.Track {
-	tracks := explicitTracks(flagTargets, extra)
-	if len(tracks) == 0 {
-		tracks = append(tracks, model.Track{ID: defaultTarget})
 	}
 	return tracks
 }

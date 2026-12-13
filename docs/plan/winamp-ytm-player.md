@@ -9,7 +9,7 @@ masks, 6D, gapless in 6E) and remaining Phase 7 hardening (20-skin `.wsz` corpus
 smoke check, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
-Last updated: 2026-12-03.
+Last updated: 2026-12-13.
 
 ## 1. Where the project is today
 
@@ -18,14 +18,18 @@ skinned desktop player with clear architectural seams, pure-Go YouTube Music
 InnerTube (`WEB_REMIX`) and `yt-dlp` catalog backends, classic main, playlist,
 and equalizer chrome (including WindowShade mode), versioned `config.json`
 persistence, live 10-band biquad EQ DSP, and a `viscolor.txt`-styled
-spectrum/oscilloscope visualizer.
+spectrum/oscilloscope visualizer. A 4-track code quality & architecture refactor
+further eliminated concurrency hazards, hardened `yt-dlp`/InnerTube/artwork/store
+boundaries, unified queue/panel/drag/dialog abstractions, reduced `Draw()` skip
+cost to ~20 ns (0 allocs), and decomposed every large file (`game.go`,
+`browser.go`, `controller.go`, `ytmusic`) below 1,000 lines.
 
 Implemented and covered by tests:
 
 - `cmd/ytm-wmp` is wiring only: `-url`, `-skin`, `-catalog`, `-query`,
-  `-playlist`, `-autoplay`, `-debug`, dependency checks (`deps.CheckPath`),
-  `config.json` cold-start restore, signal handling, skin loading,
-  catalog/artwork wiring, and `ebiten.RunGame`.
+  `-playlist`, `-autoplay`, `-mpris`, `-version`, `-debug`, dependency checks (`deps.CheckPath`),
+  `config.json` cold-start restore (with `playback.WithInitialState` and `audio.NewDynamicOpener`),
+  signal handling, 15s `-playlist` timeout, skin/catalog/artwork wiring, and `ebiten.RunGame`.
 - `cmd/ytmctl` provides a debug CLI for `search`, `track`, `playlist`, `radio`,
   and `artwork` with `-catalog ytmusic|ytdlp` (resolving cold-cache artwork via
   `catalog.Catalog` or `model.DefaultThumbnailURL`).
@@ -126,9 +130,8 @@ Implemented and covered by tests:
   tracking + 1024-pt Hann FFT `ComputeSpectrum` with precomputed bit-reversal,
   twiddle, and log-bin tables), and exposes `SetVolume`/`Volume`/`Position`/
   `SetBufferSize`/`SetEQ`/`ReadVisSamples`/`VisSeq` on `EbitenSink`.
-- `internal/ytdlp` resolves stream URLs (`yt-dlp -g`) with bounded stdout/stderr
-  and caches them for five hours keyed by video ID; a zero-frame stream is
-  treated as stale and retried once with a fresh URL.
+- `internal/ttlcache` provides a stdlib-only generic thread-safe TTL cache with optional capacity cap, and `internal/executil` provides a stdlib-only bounded subprocess runner, default timeouts, `%w` error wrapping, and HTTP URL query redaction.
+- `internal/ytdlp` resolves stream URLs (`yt-dlp -g`) via `executil` and caches them for five hours in `ttlcache` keyed by video ID; a zero-frame stream is treated as stale and retried once with a fresh URL.
 - Shutdown cancels the playback actor, waits for all worker goroutines and
   ffmpeg processes, flushes `config.json` / `eq.json`, deallocates cached GPU
   textures, and closes the audio sink. Natural EOF waits for a normal ffmpeg exit
@@ -1262,11 +1265,11 @@ YTM_LIVE=1 go test ./internal/catalog/ytmusic -run Live
 
 ### Performance budgets
 
-Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem`):
+Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -count=3`):
 
-- `Update()`: ~7.1 µs/tick with `0` allocs/op (`BenchmarkGameUpdate`).
-- `Draw()` (unchanged frame skip): ~2.4 µs (`BenchmarkGameDrawSkipped`); active frame with Main + EQ + 20-track Playlist + Visualizer: ~67 µs (`BenchmarkGameDrawActive`, well under the 5 ms budget).
-- `ComputeSpectrum` (1024-pt FFT): ~15.6 µs (`0` allocs/op); `EQReader.processFrames` (1024 frames): ~17.4 µs (`0` allocs/op); `VisRing.Push`: ~45 ns (`0` allocs/op).
+- `Update()`: ~17.2–19.7 µs/op with `0` allocs/op (`BenchmarkGameUpdate`).
+- `Draw()` (unchanged frame skip via `panelcache` `drawStamp`): ~19.3–20.2 ns/op with `0` allocs/op (`BenchmarkGameDrawSkipped`); active frame with Main + EQ + 20-track Playlist + Visualizer: ~64.9–84.1 µs/op, 253 allocs (`BenchmarkGameDrawActive`, well under the 5 ms budget).
+- `ComputeSpectrum` (1024-pt FFT): ~16.0–16.7 µs/op (`0` allocs/op); `EQReader` processing (1024 frames): ~15.7–16.2 µs/op (`0` allocs/op); `VisRing.Push`: ~39.2–40.5 ns/op (`0` allocs/op).
 - Input latency under one frame; time-to-first-audio under ~2-3 s on a warm cache.
 - Memory under a few hundred MB in a normal session.
 
@@ -1274,6 +1277,25 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem`)
 
 Recent trail as of this update (newest first):
 
+- `1f42339` refactor(ytmusic): split ytmusic.go into wire/extract/metadata/client, adopt ttlcache and catalog.PickThumbnail, check HTTP status before body read
+- `f5bef6d` refactor(catalog): hoist PickThumbnail/ClampLimit, tighten Searcher emitIfCurrent & routing, guard stale generations in browser
+- `8a36ba0` refactor(catalog,ytdlp): extract ttlcache and executil, add default timeouts, %w wrapping, and SearchCollections cache
+- `36aff45` refactor(ui): extract main_window.go and actions.go to keep game.go and browser.go under 1000 lines
+- `897be2d` refactor(ui): unify panel state enums, panel-local layout bounds, dispatchAction, and eq DebouncedFileSaver
+- `5f07f9e` refactor(ui): replace frameState/*RenderKey with panelcache dirtyBits and pure Draw
+- `60b4d38` refactor(ui): decompose browser.go (<1000L), hoist shared widgets/textField IME, and unify activeBrowserList
+- `0bd0c3c` refactor(playback): move taskSlot into radio.go to keep controller.go under 1000 lines
+- `792bbd5` refactor(ui): unify Playlist and Browser Queue drag-and-drop into listdrag.go
+- `f9ae738` refactor(mpris): zero-alloc Get switch, SeekSeq/CanGoNext from Snapshot, TogglePlayPause/SeekRelative, overflow & Inf guards
+- `9aef5e7` refactor(playback): expose SeekSeq/CanGoNext/QueueRev on Snapshot, add TogglePlayPause/SeekRelative, and stop idle ticker
+- `5883015` test(ui): make parallel toolChecking test deterministic
+- `117ff45` refactor(playback): extract taskSlot and radio.go; fix radio wedge, seek-while-paused, and retry #2 desync
+- `ccc05ba` refactor(playback): unify queue Move/MoveTracks/Sort via applyRemap, real CoW copy, and CanGoNext
+- `e65b542` fix(ui): make visualizer physics dt-independent and stop visModeOff blank redraws
+- `ab252c6` fix(ui): gate Settings inline widgets, fix goroutine leak, toolChecking counter, toast errors, and balance wiring
+- `1ac5b53` fix(artwork,ui): fix singleflight cancellation, skinpicker deadlock, and skinview Draw allocs
+- `79b9fc0` fix(store): make DebouncedSaver async with error backoff and fix Sanitize bugs
+- `70f13d7` fix(audio): fix ffmpeg done race, URL redaction, Close teardown, lock-free EQReader, and stereo balance
 - `afceb19` fix(ui): run visualizer smoothly at 60 Hz and eliminate inter-chunk jiggle
 - `c6d2c4c` perf(ui): add dirty-state skip-draw, cached focus/minimized checks, and zero-alloc Update
 - `177dc17` perf(ui): cache TTF text metrics and offscreen Playlist, EQ, and Browser panels

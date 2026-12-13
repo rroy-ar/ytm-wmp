@@ -43,62 +43,68 @@ func TestChooseSkinFindsDevSkinFromRepoRoot(t *testing.T) {
 	}
 }
 
-func TestInitialTracks(t *testing.T) {
-	got := initialTracks(nil, nil)
-	if len(got) != 1 || got[0].ID != defaultTarget {
-		t.Fatalf("initialTracks(nil, nil) = %+v, want [%s]", got, defaultTarget)
+func TestExplicitTracksAndDefaultFallback(t *testing.T) {
+	got := explicitTracks(nil, nil)
+	if len(got) != 0 {
+		t.Fatalf("explicitTracks(nil, nil) = %+v, want empty", got)
 	}
 
-	got = initialTracks([]string{"id1", "id2"}, nil)
+	got = explicitTracks([]string{"id1", "id2"}, nil)
 	if len(got) != 2 || got[0].ID != "id1" || got[1].ID != "id2" {
-		t.Fatalf("initialTracks(flags, nil) = %+v", got)
+		t.Fatalf("explicitTracks(flags, nil) = %+v", got)
 	}
 
-	got = initialTracks([]string{"id1"}, []string{"", "id2"})
+	got = explicitTracks([]string{"id1"}, []string{"", "id2"})
 	if len(got) != 2 || got[0].ID != "id1" || got[1].ID != "id2" {
-		t.Fatalf("initialTracks(flags, args) = %+v", got)
+		t.Fatalf("explicitTracks(flags, args) = %+v", got)
 	}
 
-	got = initialTracks([]string{"https://www.youtube.com/watch?v=0wRYvsfhsR8&t=12"}, nil)
+	got = explicitTracks([]string{"https://www.youtube.com/watch?v=0wRYvsfhsR8&t=12"}, nil)
 	if len(got) != 1 || got[0].ID != "0wRYvsfhsR8" {
-		t.Fatalf("initialTracks(watch URL) = %+v, want normalized ID 0wRYvsfhsR8", got)
+		t.Fatalf("explicitTracks(watch URL) = %+v, want normalized ID 0wRYvsfhsR8", got)
 	}
 }
 
 type fakeStartupCatalog struct {
-	playlist []model.Track
+	playlist           []model.Track
+	sawPlaylistDeadlin bool
 }
 
-func (f fakeStartupCatalog) Search(context.Context, string, int) ([]model.Track, error) {
+func (f *fakeStartupCatalog) Search(context.Context, string, int) ([]model.Track, error) {
 	return nil, nil
 }
-func (f fakeStartupCatalog) Playlist(context.Context, string) ([]model.Track, error) {
+func (f *fakeStartupCatalog) Playlist(ctx context.Context, _ string) ([]model.Track, error) {
+	_, f.sawPlaylistDeadlin = ctx.Deadline()
 	return f.playlist, nil
 }
-func (f fakeStartupCatalog) Track(context.Context, string) (model.Track, error) {
+func (f *fakeStartupCatalog) Track(context.Context, string) (model.Track, error) {
 	return model.Track{}, nil
 }
 
-func TestStartupTracksWithQueryAndPlaylist(t *testing.T) {
-	cat := fakeStartupCatalog{playlist: []model.Track{{ID: "pl1"}, {ID: "pl2"}}}
+func TestResolveStartupQueueWithQueryPlaylistAndDeadline(t *testing.T) {
+	cat := &fakeStartupCatalog{playlist: []model.Track{{ID: "pl1"}, {ID: "pl2"}}}
+	cfg := store.DefaultConfig()
 
-	got, err := startupTracks(context.Background(), cat, nil, nil, "PL123", "")
-	if err != nil || len(got) != 2 || got[0].ID != "pl1" {
-		t.Fatalf("startupTracks playlist = %+v, err=%v", got, err)
+	got, idx, err := resolveStartupQueue(context.Background(), cat, nil, nil, "PL123", "", cfg, false)
+	if err != nil || len(got) != 2 || idx != 0 || got[0].ID != "pl1" {
+		t.Fatalf("resolveStartupQueue playlist = (%+v, %d, %v)", got, idx, err)
+	}
+	if !cat.sawPlaylistDeadlin {
+		t.Fatal("expected resolveStartupQueue to apply a deadline when calling cat.Playlist")
 	}
 
-	got, err = startupTracks(context.Background(), cat, nil, nil, "", "daft punk")
-	if err != nil || len(got) != 0 {
-		t.Fatalf("startupTracks query = %+v, err=%v, want empty queue", got, err)
+	got, idx, err = resolveStartupQueue(context.Background(), cat, nil, nil, "", "daft punk", cfg, false)
+	if err != nil || len(got) != 0 || idx != -1 {
+		t.Fatalf("resolveStartupQueue query = (%+v, %d, %v), want empty queue", got, idx, err)
 	}
 
 	m3uFile := filepath.Join(t.TempDir(), "test.m3u")
 	if err := os.WriteFile(m3uFile, []byte("#EXTM3U\nhttps://www.youtube.com/watch?v=0wRYvsfhsR8\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err = startupTracks(context.Background(), cat, nil, nil, m3uFile, "")
-	if err != nil || len(got) != 1 || got[0].ID != "0wRYvsfhsR8" {
-		t.Fatalf("startupTracks m3u = %+v, err=%v", got, err)
+	got, idx, err = resolveStartupQueue(context.Background(), cat, nil, nil, m3uFile, "", cfg, false)
+	if err != nil || len(got) != 1 || idx != 0 || got[0].ID != "0wRYvsfhsR8" {
+		t.Fatalf("resolveStartupQueue m3u = (%+v, %d, %v)", got, idx, err)
 	}
 }
 
@@ -214,21 +220,28 @@ func TestCheckToolStatusReportsMissingDependencyActionably(t *testing.T) {
 }
 
 func TestInitialCanvasHeightAndRepeatMode(t *testing.T) {
+	layoutHeight := func(cfg store.Config) int {
+		g := ui.NewGame(context.Background(), nil, nil, nil, ui.WithInitialConfig(cfg))
+		defer g.Close()
+		_, h := g.Layout(0, 0)
+		return h
+	}
+
 	cfg := store.DefaultConfig()
-	if h := initialCanvasHeight(cfg); h != ui.MainWindowHeight+ui.PlaylistHeight {
+	if h := layoutHeight(cfg); h != ui.MainWindowHeight+ui.PlaylistHeight {
 		t.Fatalf("default height = %d, want %d", h, ui.MainWindowHeight+ui.PlaylistHeight)
 	}
 	cfg.Windows[store.WindowEQ] = store.WindowState{Visible: true}
-	if h := initialCanvasHeight(cfg); h != ui.MainWindowHeight+ui.EQWindowHeight+ui.PlaylistHeight {
+	if h := layoutHeight(cfg); h != ui.MainWindowHeight+ui.EQWindowHeight+ui.PlaylistHeight {
 		t.Fatalf("with EQ height = %d", h)
 	}
 	cfg.Windows[store.WindowMain] = store.WindowState{Visible: true, Shaded: true}
 	cfg.Windows[store.WindowEQ] = store.WindowState{Visible: true, Shaded: true}
 	cfg.Windows[store.WindowPlaylist] = store.WindowState{Visible: true, Shaded: true}
-	if h := initialCanvasHeight(cfg); h != 3*ui.ShadeWindowHeight {
+	if h := layoutHeight(cfg); h != 3*ui.ShadeWindowHeight {
 		t.Fatalf("all shaded height = %d, want %d", h, 3*ui.ShadeWindowHeight)
 	}
-	if parseRepeatMode("all") != playback.RepeatAll || parseRepeatMode("one") != playback.RepeatOne || parseRepeatMode("off") != playback.RepeatOff {
-		t.Fatal("parseRepeatMode mismatch")
+	if playback.ParseRepeatMode("all") != playback.RepeatAll || playback.ParseRepeatMode("one") != playback.RepeatOne || playback.ParseRepeatMode("off") != playback.RepeatOff {
+		t.Fatal("ParseRepeatMode mismatch")
 	}
 }

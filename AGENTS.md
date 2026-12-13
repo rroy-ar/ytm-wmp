@@ -11,9 +11,11 @@ Guidelines for coding agents working in `ytm-wmp`.
 | `internal/model/` | Shared domain types (`Track`, `StreamInfo`) and YouTube ID helpers (`VideoID`, `IsVideoID`, `NormalizeTrackID`, `DefaultThumbnailURL`) |
 | `internal/deps/` | Startup discovery and version checks for `yt-dlp` and `ffmpeg` |
 | `internal/ytdlp/` | Stream URL resolution (`-g`) and 5-hour URL cache |
-| `internal/catalog/` | `Catalog`, `TabCatalog`, `RadioProvider` interfaces, `IsPlaylistTarget`, and debounced, generation-tagged async `Searcher` |
-| `internal/catalog/ytdlp/` | `yt-dlp -J` catalog implementation (search, track metadata, playlists), stdout limits, and in-memory caches |
-| `internal/catalog/ytmusic/` | Pure-Go YouTube Music InnerTube `WEB_REMIX` catalog implementation (`search`, `next`, `browse`, radio) and in-memory caches |
+| `internal/ttlcache/` | Stdlib-only generic thread-safe TTL cache with optional capacity cap |
+| `internal/executil/` | Stdlib-only bounded subprocess runner, default timeouts, `%w` error formatting, and URL query redaction |
+| `internal/catalog/` | `Catalog`, `TabCatalog`, `RadioProvider` interfaces, shared thumbnail/host/limit helpers, and debounced, generation-tagged async `Searcher` |
+| `internal/catalog/ytdlp/` | `yt-dlp -J` catalog implementation (search, track metadata, playlists), bounded execution, and TTL caches |
+| `internal/catalog/ytmusic/` | Pure-Go YouTube Music InnerTube `WEB_REMIX` catalog (`wire`, `metadata`, `extract`, `client`) with TTL caches (`search`, `next`, `browse`, radio) |
 | `internal/artwork/` | Pure-Go thumbnail fetch, JPEG/PNG/WebP decode, `64x64`/`300x300` bilinear resize, atomic disk cache + stats/pruning, in-memory LRU, and `Placeholder` |
 | `internal/store/` | Versioned `config.json` schema/migration, `TrackRef` queue persistence, debounced saver, and `AtomicWriteFile` |
 | `internal/m3u/` | `#EXTM3U` import/export of YouTube URLs and video IDs |
@@ -32,7 +34,8 @@ Guidelines for coding agents working in `ytm-wmp`.
 
 - **One-way dependencies**:
   - `internal/skin`, `internal/artwork`, `internal/store`, `internal/m3u`, and `internal/catalog/...` must **not** import `ebiten`, `internal/ui`, `internal/playback`, or `internal/ytdlp`.
-  - `internal/ytdlp` imports only `internal/model` + stdlib (never `internal/audio`).
+  - `internal/ttlcache` and `internal/executil` import **stdlib only**.
+  - `internal/ytdlp` imports only `internal/model`, `internal/ttlcache`, `internal/executil`, + stdlib (never `internal/audio`).
   - `internal/playback` must **not** import `internal/ui` or `internal/catalog`.
   - `cmd/*` wires packages together and holds no playback or UI business logic.
 - **Keep `Draw()` pure**: never invoke `yt-dlp`, `ffmpeg`, HTTP, disk I/O, or `ebiten.NewImage` / `ebiten.NewImageFromImage` inside `Draw()`. Background goroutines perform I/O and decoding; GPU texture uploads and audio context initialization happen inside `Update()`.

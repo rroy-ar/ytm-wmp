@@ -56,7 +56,8 @@ func (s *taskSlot) isActive() bool {
 }
 
 func (a *actor) maybePrefetch() {
-	if a.state != StatePlaying || a.prefetched {
+	// While a splice is pending the next track is already being read.
+	if a.state != StatePlaying || a.gapless.spliced {
 		return
 	}
 	cur, ok := a.q.Current()
@@ -64,10 +65,16 @@ func (a *actor) maybePrefetch() {
 		return
 	}
 	pos := a.baseOffset + a.ctrl.sink.Position()
-	if cur.Duration-pos > a.ctrl.prefetchWindow {
-		return
+	remaining := cur.Duration - pos
+	if !a.prefetched && remaining <= a.ctrl.prefetchWindow {
+		a.prefetchNext(cur)
 	}
+	a.maybePreload(remaining)
+}
 
+// prefetchNext resolves the next track's URL, or the radio batch that follows
+// the end of the queue, without opening audio.
+func (a *actor) prefetchNext(cur model.Track) {
 	nextTrack, ok := a.q.PeekNext()
 	if ok && nextTrack.ID != "" {
 		a.prefetched = true
@@ -80,7 +87,7 @@ func (a *actor) maybePrefetch() {
 
 	if !ok && a.canAutoplay() && cur.ID != "" {
 		a.prefetched = true
-		gen := a.gen
+		gen, seq := a.gen, a.prefetchSeq
 		seedID := cur.ID
 		exclude := a.q.IDSet()
 		recent := a.recentIDSet(seedID)
@@ -95,7 +102,7 @@ func (a *actor) maybePrefetch() {
 			if len(filtered) == 0 {
 				return
 			}
-			if !a.sendWorkerMsg(pCtx, workerRadioPrefetched{gen: gen, tracks: filtered}) {
+			if !a.sendWorkerMsg(pCtx, workerRadioPrefetched{gen: gen, seq: seq, tracks: filtered}) {
 				return
 			}
 			_, err = a.ctrl.resolver.Resolve(pCtx, filtered[0].ID)
@@ -108,7 +115,11 @@ func (a *actor) canAutoplay() bool {
 	return a.autoplay && a.ctrl.radio != nil && a.q.Repeat() == RepeatOff
 }
 
+// clearPrefetchState drops everything prepared for the next track. Call it
+// whenever the queue or a mode that decides what plays next changes.
 func (a *actor) clearPrefetchState() {
+	a.prefetchSeq++
+	a.gapless.disarm()
 	a.prefetched = false
 	a.prefetchedRadio = nil
 	a.prefetchedRadioGen = 0

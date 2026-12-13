@@ -127,6 +127,7 @@ type Controller struct {
 
 	intn           func(int) int
 	prefetchWindow time.Duration
+	preloadWindow  time.Duration
 	tickInterval   time.Duration
 
 	commands chan Command
@@ -149,6 +150,7 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 		sink:           sink,
 		initVolume:     1,
 		prefetchWindow: defaultPrefetchWindow,
+		preloadWindow:  defaultPreloadWindow,
 		tickInterval:   defaultTickInterval,
 		commands:       make(chan Command, 32),
 		events:         make(chan Event, 64),
@@ -226,6 +228,7 @@ func (c *Controller) Snapshot() Snapshot {
 			if out.Duration > 0 && pos > out.Duration {
 				pos = out.Duration
 			}
+			pos = max(pos, 0)
 			out.Position = pos
 		case StateSeeking:
 			out.Position = cur.baseOffset
@@ -312,16 +315,26 @@ func (c *Controller) Run(ctx context.Context) {
 
 	var ticker *time.Ticker
 	var tickC <-chan time.Time
+	var tickEvery time.Duration
 	syncTicker := func() {
+		var want time.Duration
 		if a.state == StatePlaying {
-			if ticker == nil {
-				ticker = time.NewTicker(c.tickInterval)
-				tickC = ticker.C
+			want = c.tickInterval
+			if a.gapless.spliced {
+				want = min(want, splicePollInterval)
 			}
-		} else if ticker != nil {
+		}
+		if want == tickEvery {
+			return
+		}
+		tickEvery = want
+		if ticker != nil {
 			ticker.Stop()
-			ticker = nil
-			tickC = nil
+			ticker, tickC = nil, nil
+		}
+		if want > 0 {
+			ticker = time.NewTicker(want)
+			tickC = ticker.C
 		}
 	}
 	syncTicker()
@@ -343,7 +356,9 @@ func (c *Controller) Run(ctx context.Context) {
 			a.handleWorker(msg)
 			syncTicker()
 		case <-tickC:
+			a.checkSplice()
 			a.maybePrefetch()
+			syncTicker()
 		}
 	}
 }
@@ -354,6 +369,7 @@ type workerMsg interface {
 
 type workerStarted struct {
 	gen       uint64
+	chain     *audio.Chain
 	startedAt time.Time
 }
 
@@ -369,6 +385,7 @@ type workerEnded struct {
 
 type workerRadioPrefetched struct {
 	gen    uint64
+	seq    uint64
 	tracks []model.Track
 }
 
@@ -391,7 +408,7 @@ type actor struct {
 	q    *queue
 
 	state          State
-	baseOffset     time.Duration
+	baseOffset     time.Duration // track position at sink position 0; negative after a gapless advance
 	volume         float64
 	lastError      string
 	pauseRequested bool
@@ -404,9 +421,13 @@ type actor struct {
 	radio    taskSlot
 	workers  sync.WaitGroup
 
+	// prefetchSeq invalidates in-flight prefetch and preload results.
+	prefetchSeq        uint64
 	prefetched         bool
 	prefetchedRadioGen uint64
 	prefetchedRadio    []model.Track
+
+	gapless gaplessState
 }
 
 func (a *actor) handleCommand(cmd Command) {
@@ -547,6 +568,7 @@ func (a *actor) resetTo(state State) {
 	a.baseOffset = 0
 	a.lastError = ""
 	a.clearPrefetchState()
+	a.gapless.reset()
 	a.transition(state)
 	a.publish()
 	a.active.stopAndWait()
@@ -728,6 +750,7 @@ func (a *actor) startTrack(track model.Track, offset time.Duration, targetState 
 	a.lastError = ""
 	a.baseOffset = offset
 	a.clearPrefetchState()
+	a.gapless.reset()
 	a.transition(targetState)
 	a.publish()
 
@@ -774,13 +797,17 @@ func (a *actor) runWorker(ctx context.Context, gen uint64, track model.Track, of
 			return
 		}
 
-		if !a.sendWorkerMsg(ctx, workerStarted{gen: gen, startedAt: openStart}) {
-			_ = src.Close()
+		// The chain may carry playback on into following tracks (see gapless.go).
+		chain := audio.NewChain(src, func(at time.Duration) {
+			a.sendWorkerMsg(ctx, workerSpliced{gen: gen, at: at})
+		})
+		if !a.sendWorkerMsg(ctx, workerStarted{gen: gen, chain: chain, startedAt: openStart}) {
+			_ = chain.Close()
 			return
 		}
 
-		playErr := a.ctrl.sink.Play(ctx, src)
-		closeErr := src.Close()
+		playErr := a.ctrl.sink.Play(ctx, chain)
+		closeErr := chain.Close()
 
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			a.sendWorkerMsg(ctx, workerEnded{gen: gen, err: ctxErr})
@@ -791,7 +818,7 @@ func (a *actor) runWorker(ctx context.Context, gen uint64, track model.Track, of
 			return
 		}
 
-		endErr := audio.EndError(src, closeErr)
+		endErr := audio.EndError(chain, closeErr)
 		if endErr == nil {
 			a.sendWorkerMsg(ctx, workerEnded{gen: gen, eof: true})
 			return
@@ -824,6 +851,8 @@ func (a *actor) handleWorker(msg workerMsg) {
 		if a.state == StatePaused {
 			a.pauseRequested = true
 		}
+		a.clearPrefetchState()
+		a.gapless.reset()
 		a.transition(StateResolving)
 		a.publish()
 
@@ -838,6 +867,7 @@ func (a *actor) handleWorker(msg workerMsg) {
 		}
 		a.pauseRequested = false
 		a.lastError = ""
+		a.gapless.chain = m.chain
 		a.transition(nextState)
 		a.publish()
 
@@ -846,30 +876,15 @@ func (a *actor) handleWorker(msg workerMsg) {
 			return
 		}
 		a.active.stopAndWait()
+		// The stream can end before a short spliced track became audible to
+		// checkSplice; the end belongs to that track, not the previous one.
+		if a.gapless.spliced && !a.finishSplice() {
+			return
+		}
+		a.gapless.reset()
 
 		if m.eof {
-			a.baseOffset = 0
-			a.transition(StateEnded)
-			a.publish()
-
-			prevIdx := a.q.Index()
-			if a.q.AutoAdvance() {
-				track, _ := a.q.Current()
-				if a.q.Index() != prevIdx {
-					a.emit(TrackChanged{Index: a.q.Index(), Track: track})
-				}
-				a.startTrack(track, 0, StateResolving, false)
-				return
-			}
-			if a.canAutoplay() {
-				if tracks := a.takePrefetchedRadio(); len(tracks) > 0 {
-					a.enqueueAndPlayRadio(tracks, false)
-					return
-				}
-				if cur, ok := a.q.Current(); ok && cur.ID != "" {
-					a.startRadioFetch(cur.ID, false)
-				}
-			}
+			a.trackEnded()
 			return
 		}
 
@@ -887,8 +902,17 @@ func (a *actor) handleWorker(msg workerMsg) {
 		track, _ := a.q.Current()
 		a.emit(PlaybackError{Err: pe, Message: pe.UserMessage, Track: track})
 
+	case workerSpliced:
+		if m.gen == a.gen {
+			a.gapless.spliced = true
+			a.gapless.spliceAt = m.at
+		}
+
+	case workerPreloaded:
+		a.handlePreloaded(m)
+
 	case workerRadioPrefetched:
-		if m.gen != a.gen || !a.autoplay {
+		if m.gen != a.gen || m.seq != a.prefetchSeq || !a.autoplay {
 			return
 		}
 		a.prefetchedRadioGen = m.gen
@@ -915,10 +939,12 @@ func (a *actor) handleWorker(msg workerMsg) {
 
 func (a *actor) shutdown() {
 	a.gen++
+	a.gapless.reset()
 	a.active.stopAndWait()
 	a.prefetch.cancelAsync()
 	a.radio.cancelAsync()
 	a.workers.Wait()
+	a.reapUnhandledPreloads()
 }
 
 func (a *actor) transition(to State) {

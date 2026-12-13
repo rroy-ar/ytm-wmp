@@ -192,6 +192,15 @@ func (q *queue) PeekNext() (model.Track, bool) {
 	return q.tracks[nextIdx], true
 }
 
+// PeekAutoAdvance returns the track that AutoAdvance would select, including the
+// current one with RepeatOne.
+func (q *queue) PeekAutoAdvance() (model.Track, bool) {
+	if q.repeat == RepeatOne {
+		return q.Current()
+	}
+	return q.PeekNext()
+}
+
 // CanGoNext reports whether a manual Next command would advance (or trigger autoplay)
 // without mutating the queue or shuffle bag.
 func (q *queue) CanGoNext(autoplay bool) bool {

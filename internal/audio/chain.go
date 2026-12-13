@@ -72,6 +72,13 @@ func (c *Chain) ClearNext() bool {
 	return true
 }
 
+// HasNext reports whether a source is armed and not yet being read.
+func (c *Chain) HasNext() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.next != nil
+}
+
 // Read reads the current source, continuing with the armed one at EOF.
 func (c *Chain) Read(p []byte) (int, error) {
 	if len(p) == 0 {

@@ -563,7 +563,7 @@ Verified against Ebitengine v2.10.5:
 ```text
 yt-dlp --get-url -f bestaudio/best --no-playlist <videoID>
   -> URL cache (key: videoID, TTL 5h)
-  -> ffmpeg -nostdin -loglevel error -fflags +nobuffer
+  -> ffmpeg -nostdin -loglevel error
             -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5
             [-ss <offset>] -i <url>
             -vn -f f32le -ac 2 -ar 48000 -

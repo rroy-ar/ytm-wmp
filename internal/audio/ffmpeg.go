@@ -114,10 +114,9 @@ func ffmpegArgs(streamURL string, offset time.Duration) []string {
 	args := []string{
 		"-nostdin",
 		"-loglevel", "error",
-		// Without nobuffer, ffmpeg retains several input blocks before
-		// emitting the first stdout bytes. This is the PoC's low-latency
-		// setting and should stay close to the output stage.
-		"-fflags", "+nobuffer",
+		// Do not add "-fflags +nobuffer": it discards the packets read while
+		// probing, which cuts the first 20ms off every Opus stream (audible
+		// at gapless splices) without measurably improving startup.
 		// HTTP reconnect options apply to the next input, so they must come
 		// before -i.
 		"-reconnect", "1",

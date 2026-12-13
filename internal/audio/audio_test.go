@@ -18,6 +18,8 @@ func TestFFmpegArgs(t *testing.T) {
 		assertContainsPair(t, args, "-ac", "2")
 		assertContainsPair(t, args, "-ar", "48000")
 		assertNoValue(t, args, "-ss")
+		// nobuffer drops the probed packets: the first 20ms of an Opus stream.
+		assertNoValue(t, args, "+nobuffer")
 
 		if got, want := args[len(args)-1], "-"; got != want {
 			t.Fatalf("last arg = %q, want %q (stdout output)", got, want)

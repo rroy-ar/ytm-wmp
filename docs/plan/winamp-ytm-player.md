@@ -4,7 +4,7 @@ Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C partial (shade mode + double-size `D`
 button), and 6E (Linux MPRIS2 D-Bus media controls and gapless playback) are complete, and
-`v0.1.0` / `v0.1.1` have shipped; remaining optional Phase 6 chunks (`region.txt`
+`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; remaining optional Phase 6 chunks (`region.txt`
 masks, 6D) and remaining Phase 7 hardening (20-skin `.wsz` corpus
 smoke check, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
@@ -146,7 +146,7 @@ What is still missing:
 - Remaining optional Phase 6 fidelity chunks: `region.txt` polygon masks (rest
   of 6C) and skin browser/cursors (6D).
 - Remaining Phase 7 hardening: real `.wsz` skin corpus smoke verification and
-  README troubleshooting/known limitations (`v0.1.0` and `v0.1.1` releases, Linux
+  README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, and `v0.2.0` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
 
 Keep the good parts: process cancellation, the stale-URL retry, the PCM pipe,
@@ -1147,7 +1147,7 @@ Each chunk must have a visible/audible demo and not regress v1.
   `-version` via `-ldflags`, `packaging/` (`ytm-wmp.desktop`, `ytm-wmp.svg`,
   `install.sh`) + `Makefile` handle Linux installation,
   `.github/workflows/release.yml` builds release tarballs + `SHA256SUMS` on
-  `v*` tags, and `v0.1.0` / `v0.1.1` are released.
+  `v*` tags, and `v0.1.0` / `v0.1.1` / `v0.2.0` are released.
 - Performance profiling & optimization (done): benchmarked and optimized
   audio FFT/EQ/VisRing, single-texture visualizer rasterization at 60 Hz, TTF
   metric and offscreen panel caching, dirty-state skip-draw, and zero-alloc
@@ -1289,16 +1289,18 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
-- `4e7be1d` refactor(playback,ui): drop the gapless switch, keep only crossfade
-- `15fc14d` test(audio): start the crossfade read-ahead before checking on it
-- `948c3c5` docs: record crossfade and transition settings
-- `c69ae1c` feat(ui): add gapless and crossfade controls to Settings
-- `13dc1eb` feat(playback): add crossfade and make transitions configurable
-- `f5a5ffe` test(playback): wait for the active Play call before finishing it
-- `b99c5b6` feat(playback): gapless track transitions
-- `f56da06` fix(audio): stop dropping the first 20ms of every track
-- `bb56285` feat(audio): add Chain and Preroll for sample-accurate source splicing
-- `2f87b9b` fix(audio): play out the buffered tail when a track ends naturally
+- `4eab208` docs(plan): extend the commit trail
+- `4eb287b` refactor(playback,ui): drop the gapless switch, keep only crossfade
+- `0fe9cf8` test(audio): start the crossfade read-ahead before checking on it
+- `c16e906` docs: record crossfade and transition settings
+- `cc49c96` feat(ui): add gapless and crossfade controls to Settings
+- `77cab1b` feat(playback): add crossfade and make transitions configurable
+- `c4d0f0e` test(playback): wait for the active Play call before finishing it
+- `b7c5fd4` docs: record gapless playback (ADR 0004, plan, README)
+- `762aace` feat(playback): gapless track transitions
+- `43285b3` fix(audio): stop dropping the first 20ms of every track
+- `ae5fd41` feat(audio): add Chain and Preroll for sample-accurate source splicing
+- `492329e` fix(audio): play out the buffered tail when a track ends naturally
 - `2ccfbe1` refactor(main,docs): simplify startup wiring with shared helpers and document quality refactor
 - `1f42339` refactor(ytmusic): split ytmusic.go into wire/extract/metadata/client, adopt ttlcache and catalog.PickThumbnail, check HTTP status before body read
 - `f5bef6d` refactor(catalog): hoist PickThumbnail/ClampLimit, tighten Searcher emitIfCurrent & routing, guard stale generations in browser

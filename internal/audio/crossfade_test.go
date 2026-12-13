@@ -37,14 +37,9 @@ func startReadAhead(t *testing.T, chain *Chain, prefix int) []byte {
 	if _, err := io.ReadFull(chain, head); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-		if _, ended := chain.tail.rest(); ended {
-			return head
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("read-ahead did not reach the end of the track")
-		}
-	}
+	chain.source() // starts the read-ahead without delivering anything
+	waitFor(t, func() bool { _, ended := chain.tail.rest(); return ended })
+	return head
 }
 
 func wantLevels(t *testing.T, pcm []byte, from int, want func(i int) float64, n int) {
@@ -105,12 +100,12 @@ func TestCrossfadeOverlapsMusicAndSkipsTrailingSilence(t *testing.T) {
 func TestCrossfadeArmedLateUsesWhatIsLeft(t *testing.T) {
 	const music, heard = testFadeFrames, testFadeFrames * 3 / 4
 	chain := NewChain(source(level(0.5, music)), nil)
-	got := make([]byte, (heard-1)*FrameSize)
+	got := make([]byte, heard*FrameSize)
 	if _, err := io.ReadFull(chain, got); err != nil {
 		t.Fatal(err)
 	}
 	chain.SetNext(source(level(0.25, music)), testFade)
-	got = append(got, startReadAhead(t, chain, FrameSize)...)
+	startReadAhead(t, chain, 0)
 	rest, _ := io.ReadAll(chain)
 	got = append(got, rest...)
 	if frames := len(got) / FrameSize; frames != heard+music {

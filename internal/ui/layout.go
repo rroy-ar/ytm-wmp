@@ -124,7 +124,6 @@ const (
 	WidgetSettingsSkinDev      = "settings.skin.dev"
 	WidgetSettingsScale        = "settings.scale"
 	WidgetSettingsBuffer       = "settings.buffer"
-	WidgetSettingsGapless      = "settings.gapless"
 	WidgetSettingsFadeDown     = "settings.crossfade.down"
 	WidgetSettingsFadeUp       = "settings.crossfade.up"
 	WidgetSettingsCacheEdit    = "settings.cache.edit"
@@ -212,8 +211,7 @@ var (
 	SettingsSkinDevBounds       = image.Rect(233, 16, 269, 31)
 	SettingsScaleBounds         = image.Rect(6, 48, 126, 65)
 	SettingsBufferBounds        = image.Rect(132, 48, 269, 65)
-	SettingsGaplessBounds       = image.Rect(6, 67, 126, 84)
-	SettingsCrossfadeDownBounds = image.Rect(132, 67, 148, 84)
+	SettingsCrossfadeDownBounds = image.Rect(6, 67, 22, 84)
 	SettingsCrossfadeUpBounds   = image.Rect(253, 67, 269, 84)
 	SettingsCacheEditBounds     = image.Rect(228, 88, 269, 103)
 	SettingsCacheMaxBounds      = image.Rect(6, 118, 120, 135)

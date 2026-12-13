@@ -428,49 +428,28 @@ func TestGaplessStopAndPauseAroundSplice(t *testing.T) {
 	}
 }
 
-func TestGaplessOffStartsNextTrackRegularly(t *testing.T) {
-	r := newGaplessRig(t, WithTransitions(Transitions{Crossfade: 5 * time.Second}))
-	r.play("a", "b")
-	r.sink.setPosition(90 * time.Second)
-	waitCondition(t, func() bool { return r.resolver.resolvedTarget("b") > 0 }) // the URL is still prefetched
-	time.Sleep(20 * time.Millisecond)
-	if got := r.opener.ids(); got != "a" {
-		t.Fatalf("opened %q before the end of a, want only a", got)
-	}
-	r.opener.last("a").finish()
-	waitTrackPlaying(t, r.ctrl, "b")
-	if got := r.sink.plays.Load(); got != 2 {
-		t.Fatalf("sink.Play calls = %d, want 2", got)
-	}
-}
-
-func TestSetTransitionsAppliesToCurrentTrack(t *testing.T) {
+func TestSetCrossfadeAppliesToCurrentTrack(t *testing.T) {
 	r := newGaplessRig(t)
-	if got := r.ctrl.Snapshot().Transitions; got != (Transitions{Gapless: true}) {
-		t.Fatalf("default transitions = %+v, want gapless without crossfade", got)
+	if got := r.ctrl.Snapshot().Crossfade; got != 0 {
+		t.Fatalf("default crossfade = %v, want none", got)
 	}
 	r.play("a", "b")
 	r.armNext("b")
 	armed := r.opener.last("b")
 
-	r.ctrl.Send(SetTransitions{Transitions{}})
-	waitCondition(t, armed.isClosed)
-	if r.sink.chain.Load().HasNext() {
-		t.Fatal("next track still armed after turning gapless off")
-	}
-
-	r.ctrl.Send(SetTransitions{Transitions{Gapless: true, Crossfade: time.Minute}})
-	waitCondition(t, func() bool { return r.ctrl.Snapshot().Transitions.Gapless })
-	if got := r.ctrl.Snapshot().Transitions.Crossfade; got != MaxCrossfade {
-		t.Fatalf("crossfade = %v, want it capped at %v", got, MaxCrossfade)
-	}
+	r.ctrl.Send(SetCrossfade{Duration: time.Minute})
+	waitCondition(t, armed.isClosed) // it was armed without an overlap
+	waitCondition(t, func() bool { return r.ctrl.Snapshot().Crossfade == MaxCrossfade })
 	r.armNext("b")
+	if r.opener.last("b") == armed {
+		t.Fatal("next track was not preloaded again for the new crossfade")
+	}
 }
 
 func TestCrossfadePreloadsEarlier(t *testing.T) {
 	const pos = 72 * time.Second // of 100s: outside the gapless window
 	for _, fade := range []time.Duration{0, 5 * time.Second} {
-		r := newGaplessRig(t, WithTransitions(Transitions{Gapless: true, Crossfade: fade}))
+		r := newGaplessRig(t, WithCrossfade(fade))
 		r.play("a", "b")
 		r.sink.setPosition(pos)
 		waitCondition(t, func() bool { return r.resolver.resolvedTarget("b") > 0 })
@@ -527,7 +506,7 @@ func TestCrossfadeOverlapsTracksAndSkipsSilence(t *testing.T) {
 	}
 	sink := &capturingSink{fakeSink: newFakeSink()}
 	ctrl := NewController(newFakeResolver(), opener, sink,
-		WithTickInterval(2*time.Millisecond), WithTransitions(Transitions{Gapless: true, Crossfade: fade}))
+		WithTickInterval(2*time.Millisecond), WithCrossfade(fade))
 	ctx, cancel := context.WithCancel(context.Background())
 	go ctrl.Run(ctx)
 	defer func() { cancel(); waitDone(t, ctrl) }()

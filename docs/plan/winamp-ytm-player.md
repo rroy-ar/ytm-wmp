@@ -799,8 +799,7 @@ type Config struct {
     Shuffle       bool
     Repeat        string
     Autoplay      bool
-    Gapless       bool // default true
-    CrossfadeSec  int  // 0-12, default 0
+    CrossfadeSec  int // 0-12, default 0
     LastSearch    string
     ToolPaths     ToolPaths
 }
@@ -1084,7 +1083,7 @@ artwork cache stats/prune/clear, and tool path overrides.
 - Search field focus/caret/IME; keyboard shortcuts.
 - Error/warn/info toasts and dependency status alerts.
 - Settings: skin picker/reset, tool paths, cache location/size/prune/clear, 1x/2x
-  scale, audio buffer, gapless and crossfade.
+  scale, audio buffer, crossfade.
 - Persistence: `config.json` schema v1, migration, `TrackRef` queue, debounced
   writes, and flush on exit.
 - M3U import/export of YouTube URLs/IDs (already landed in Phase 4).
@@ -1125,7 +1124,7 @@ writes, schema migration.
   artwork, writable `LoopStatus`/`Shuffle`/`Volume`, and `PropertiesChanged`/
   `Seeked` signals. Gapless playback splices preloaded sources through
   `audio.Chain` (ADR 0004), and natural track ends now play out the buffer.
-  Settings has a gapless switch and a 0-12 s crossfade that skips trailing
+  Settings has a 0-12 s crossfade that skips trailing
   silence (`audio/crossfade.go`).
 
 Each chunk must have a visible/audible demo and not regress v1.

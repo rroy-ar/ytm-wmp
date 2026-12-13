@@ -128,7 +128,7 @@ type Controller struct {
 	intn           func(int) int
 	prefetchWindow time.Duration
 	preloadWindow  time.Duration
-	transitions    Transitions
+	crossfade      time.Duration
 	tickInterval   time.Duration
 
 	commands chan Command
@@ -152,7 +152,6 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 		initVolume:     1,
 		prefetchWindow: defaultPrefetchWindow,
 		preloadWindow:  defaultPreloadWindow,
-		transitions:    Transitions{Gapless: true},
 		tickInterval:   defaultTickInterval,
 		commands:       make(chan Command, 32),
 		events:         make(chan Event, 64),
@@ -184,9 +183,8 @@ func NewController(resolver Resolver, opener Opener, sink Sink, opts ...Option) 
 			Repeat:    q.Repeat(),
 			Autoplay:  autoplay,
 			CanGoNext: q.CanGoNext(autoplay && q.Repeat() == RepeatOff),
-
-			Transitions: c.transitions,
-			QueueRev:    q.Rev(),
+			Crossfade: c.crossfade,
+			QueueRev:  q.Rev(),
 		},
 	})
 	return c
@@ -292,13 +290,13 @@ func (c *Controller) Run(ctx context.Context) {
 	defer close(c.done)
 
 	a := &actor{
-		ctrl:     c,
-		ctx:      ctx,
-		q:        newQueue(c.intn),
-		state:    StateIdle,
-		volume:   c.initVolume,
-		autoplay: c.autoplay && c.radio != nil,
-		gapless:  gaplessState{Transitions: c.transitions},
+		ctrl:      c,
+		ctx:       ctx,
+		q:         newQueue(c.intn),
+		state:     StateIdle,
+		volume:    c.initVolume,
+		autoplay:  c.autoplay && c.radio != nil,
+		crossfade: c.crossfade,
 	}
 	if c.hasInitState {
 		a.q.SetShuffle(c.initShuffle)
@@ -418,6 +416,7 @@ type actor struct {
 	lastError      string
 	pauseRequested bool
 	autoplay       bool
+	crossfade      time.Duration
 	seekSeq        uint64
 
 	gen      uint64
@@ -479,8 +478,8 @@ func (a *actor) handleCommand(cmd Command) {
 		a.q.SetRepeat(c.Mode)
 		a.clearPrefetchState()
 		a.publish()
-	case SetTransitions:
-		a.cmdSetTransitions(c.Transitions)
+	case SetCrossfade:
+		a.cmdSetCrossfade(c.Duration)
 	case SetAutoplay:
 		enabled := c.Enabled && a.ctrl.radio != nil
 		if a.autoplay != enabled {
@@ -981,8 +980,7 @@ func (a *actor) publish() {
 		SeekSeq:   a.seekSeq,
 		QueueRev:  a.q.Rev(),
 		LastError: a.lastError,
-
-		Transitions: a.gapless.Transitions,
+		Crossfade: a.crossfade,
 	}
 	a.ctrl.snap.Store(&snapshotState{
 		snap:       snap,

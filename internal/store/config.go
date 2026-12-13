@@ -183,7 +183,6 @@ type Config struct {
 	Shuffle       bool                   `json:"shuffle,omitempty"`
 	Repeat        string                 `json:"repeat"`
 	Autoplay      bool                   `json:"autoplay"`
-	Gapless       bool                   `json:"gapless"`
 	CrossfadeSec  int                    `json:"crossfade_sec"`
 	LastSearch    string                 `json:"last_search,omitempty"`
 	ToolPaths     ToolPaths              `json:"tool_paths,omitempty"`
@@ -204,7 +203,6 @@ func DefaultConfig() Config {
 		QueueIndex: -1,
 		Repeat:     RepeatOff,
 		Autoplay:   true,
-		Gapless:    true,
 	}
 }
 

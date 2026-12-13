@@ -57,14 +57,14 @@ separate defects made transitions audible:
   in `StateError`.
 - Silence that is part of the recordings is kept unless a crossfade is set.
 
-## Amendment: crossfade and settings
+## Amendment: crossfade
 
 With real tracks the exact join still sounded like a gap: six tracks from one
 queue ended in 1 to 6 s of silence that is part of the recording.
 
-- `playback.Transitions{Gapless, Crossfade}` is owned by the actor, changed with
-  `SetTransitions`, published in the `Snapshot`, and saved as `gapless` and
-  `crossfade_sec` (0-12). Changing it re-arms the current track's successor.
+- The crossfade is owned by the actor, changed with `SetCrossfade`, published in
+  the `Snapshot`, and saved as `crossfade_sec` (0-12). Changing it re-arms the
+  current track's successor. Gapless itself is always on and has no setting.
 - The crossfade is measured from the end of the *music*, the last frame above
   about -50 dBFS, and drops the silence after it. That point is only known once
   the track has been read to its end, so `audio.Chain` reads the rest of the

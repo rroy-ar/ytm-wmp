@@ -165,10 +165,7 @@ func run() error {
 	ctrlOpts := append(
 		controllerOptions(cat, autoplay),
 		playback.WithInitialState(tracks, queueIdx, cfg.Volume, cfg.Shuffle, playback.ParseRepeatMode(cfg.Repeat), false),
-		playback.WithTransitions(playback.Transitions{
-			Gapless:   cfg.Gapless,
-			Crossfade: time.Duration(cfg.CrossfadeSec) * time.Second,
-		}),
+		playback.WithCrossfade(time.Duration(cfg.CrossfadeSec)*time.Second),
 	)
 	ctrl := playback.NewController(resolver, opener, sink, ctrlOpts...)
 

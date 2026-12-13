@@ -153,7 +153,7 @@ type uiDigest struct {
 	skinName    string
 	skinPath    string
 	bufferMs    int
-	transitions playback.Transitions
+	crossfade   time.Duration
 	cacheDir    string
 	cacheMaxMB  int
 	cacheFiles  int
@@ -430,7 +430,7 @@ func (g *Game) syncUIDigest(now time.Time) {
 			updateField(&d.skinName, g.skinName, &bits, dirtyBrowser)
 			updateField(&d.skinPath, g.skinPath, &bits, dirtyBrowser)
 			updateField(&d.bufferMs, g.bufferMs, &bits, dirtyBrowser)
-			updateField(&d.transitions, g.snap.Transitions, &bits, dirtyBrowser)
+			updateField(&d.crossfade, g.snap.Crossfade, &bits, dirtyBrowser)
 			updateField(&d.cacheDir, g.cacheDir, &bits, dirtyBrowser)
 			updateField(&d.cacheMaxMB, g.cacheMaxMB, &bits, dirtyBrowser)
 			updateField(&d.cacheFiles, g.cacheFiles, &bits, dirtyBrowser)

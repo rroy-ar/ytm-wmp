@@ -321,36 +321,21 @@ func (g *Game) cycleBufferMs() {
 	}
 }
 
-func (g *Game) toggleGapless() {
-	t := g.snap.Transitions
-	t.Gapless = !t.Gapless
-	g.setTransitions(t)
-}
-
-// stepCrossfade changes the crossfade by whole seconds. Choosing a longer one
-// also turns gapless on, which it depends on.
+// stepCrossfade changes the crossfade by whole seconds.
 func (g *Game) stepCrossfade(delta time.Duration) {
-	t := g.snap.Transitions
-	t.Crossfade = min(max(t.Crossfade+delta, 0), playback.MaxCrossfade)
-	if delta > 0 {
-		t.Gapless = true
-	}
-	g.setTransitions(t)
-}
-
-func (g *Game) setTransitions(t playback.Transitions) {
-	if g.ctrl == nil || t == g.snap.Transitions {
+	d := min(max(g.snap.Crossfade+delta, 0), playback.MaxCrossfade)
+	if g.ctrl == nil || d == g.snap.Crossfade {
 		return
 	}
-	g.ctrl.Send(playback.SetTransitions{Transitions: t})
+	g.ctrl.Send(playback.SetCrossfade{Duration: d})
 	g.markConfigDirty()
 }
 
-func crossfadeLabel(t playback.Transitions) string {
-	if t.Crossfade == 0 {
+func crossfadeLabel(d time.Duration) string {
+	if d == 0 {
 		return "CROSSFADE: OFF"
 	}
-	return fmt.Sprintf("CROSSFADE: %ds", t.Crossfade/time.Second)
+	return fmt.Sprintf("CROSSFADE: %ds", d/time.Second)
 }
 
 func (g *Game) cycleCacheMaxMB() {
@@ -486,7 +471,6 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 		Widget{ID: WidgetSettingsSkinDev, Bounds: offsetRect(SettingsSkinDevBounds, dy)},
 		Widget{ID: WidgetSettingsScale, Bounds: offsetRect(SettingsScaleBounds, dy)},
 		Widget{ID: WidgetSettingsBuffer, Bounds: offsetRect(SettingsBufferBounds, dy)},
-		Widget{ID: WidgetSettingsGapless, Bounds: offsetRect(SettingsGaplessBounds, dy)},
 		Widget{ID: WidgetSettingsFadeDown, Bounds: offsetRect(SettingsCrossfadeDownBounds, dy)},
 		Widget{ID: WidgetSettingsFadeUp, Bounds: offsetRect(SettingsCrossfadeUpBounds, dy)},
 		Widget{ID: WidgetSettingsCacheEdit, Bounds: offsetRect(SettingsCacheEditBounds, dy)},
@@ -512,7 +496,7 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 }
 
 func settingsWidgetsAt(dy int, editing bool) []Widget {
-	return appendSettingsWidgets(make([]Widget, 0, 21), dy, editing)
+	return appendSettingsWidgets(make([]Widget, 0, 20), dy, editing)
 }
 
 func (g *Game) onSettingsClick(id string) bool {
@@ -529,9 +513,6 @@ func (g *Game) onSettingsClick(id string) bool {
 		return true
 	case WidgetSettingsBuffer:
 		g.cycleBufferMs()
-		return true
-	case WidgetSettingsGapless:
-		g.toggleGapless()
 		return true
 	case WidgetSettingsFadeDown:
 		g.stepCrossfade(-time.Second)
@@ -608,17 +589,11 @@ func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 	}
 	g.drawToggleButtonRect(screen, offsetRect(SettingsBufferBounds, topY), WidgetSettingsBuffer, bufLabel, g.bufferMs > 0)
 
-	// 3. Track transitions.
-	trans := g.snap.Transitions
-	gaplessLabel := "GAPLESS: OFF"
-	if trans.Gapless {
-		gaplessLabel = "GAPLESS: ON"
-	}
-	g.drawToggleButtonRect(screen, offsetRect(SettingsGaplessBounds, topY), WidgetSettingsGapless, gaplessLabel, trans.Gapless)
+	// 3. Crossfade.
 	down, up := offsetRect(SettingsCrossfadeDownBounds, topY), offsetRect(SettingsCrossfadeUpBounds, topY)
 	fadeRect := image.Rect(down.Max.X+1, down.Min.Y, up.Min.X-1, down.Max.Y)
 	g.drawButtonRect(screen, down, WidgetSettingsFadeDown, "-")
-	g.drawToggleButtonRect(screen, fadeRect, "", crossfadeLabel(trans), trans.Gapless && trans.Crossfade > 0)
+	g.drawToggleButtonRect(screen, fadeRect, "", crossfadeLabel(g.snap.Crossfade), g.snap.Crossfade > 0)
 	g.drawButtonRect(screen, up, WidgetSettingsFadeUp, "+")
 
 	// 4. Artwork Cache.

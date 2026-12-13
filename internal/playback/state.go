@@ -154,8 +154,7 @@ type Snapshot struct {
 	SeekSeq   uint64
 	QueueRev  uint64
 	LastError string
-
-	Transitions Transitions
+	Crossfade time.Duration // overlap between consecutive tracks
 }
 
 // Command is a sealed input message handled by the playback actor.
@@ -190,7 +189,7 @@ type UpdateTrack struct{ Track model.Track }
 type SetShuffle struct{ Enabled bool }
 type SetRepeat struct{ Mode RepeatMode }
 type SetAutoplay struct{ Enabled bool }
-type SetTransitions struct{ Transitions }
+type SetCrossfade struct{ Duration time.Duration }
 
 func (Play) isCommand()            {}
 func (PlayIndex) isCommand()       {}
@@ -212,7 +211,7 @@ func (UpdateTrack) isCommand()     {}
 func (SetShuffle) isCommand()      {}
 func (SetRepeat) isCommand()       {}
 func (SetAutoplay) isCommand()     {}
-func (SetTransitions) isCommand()  {}
+func (SetCrossfade) isCommand()    {}
 
 // Event is a sealed output notification emitted by the playback actor.
 type Event interface {

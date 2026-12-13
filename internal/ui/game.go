@@ -833,10 +833,9 @@ func (g *Game) currentConfig() store.Config {
 		Shuffle:    snap.Shuffle,
 		Repeat:     snap.Repeat.String(),
 		Autoplay:   snap.Autoplay,
-		Gapless:    snap.Transitions.Gapless,
 		LastSearch: g.searchQuery,
 
-		CrossfadeSec: int(snap.Transitions.Crossfade / time.Second),
+		CrossfadeSec: int(snap.Crossfade / time.Second),
 		ToolPaths: store.ToolPaths{
 			YTDLP:  g.ytdlpStatus.Configured,
 			FFmpeg: g.ffmpegStatus.Configured,

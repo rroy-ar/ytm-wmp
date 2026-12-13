@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -678,5 +679,25 @@ func TestLiveCatalogSearchAndTrack(t *testing.T) {
 		if rt.ID == first.ID {
 			t.Fatalf("live Related included seed track %q", first.ID)
 		}
+	}
+}
+
+func TestPostJSONChecksHTTPStatusBeforeBodyCap(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, strings.Repeat("upstream error ", 64))
+	}))
+	defer srv.Close()
+
+	client := New(WithBaseURL(srv.URL), WithMaxResponseBytes(64))
+	_, err := client.Search(context.Background(), "daft punk", 5)
+	if err == nil {
+		t.Fatal("expected HTTP 503 error")
+	}
+	if errors.Is(err, catalog.ErrOutputTooLarge) {
+		t.Fatalf("non-200 response triggered ErrOutputTooLarge instead of HTTP status: %v", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 503") {
+		t.Fatalf("expected HTTP 503 in error, got: %v", err)
 	}
 }

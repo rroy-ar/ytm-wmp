@@ -5,13 +5,11 @@
 package ytdlp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os/exec"
 	"path"
 	"strconv"
 	"strings"
@@ -19,7 +17,9 @@ import (
 	"time"
 
 	"github.com/rroy-ar/ytm-wmp/internal/catalog"
+	"github.com/rroy-ar/ytm-wmp/internal/executil"
 	"github.com/rroy-ar/ytm-wmp/internal/model"
+	"github.com/rroy-ar/ytm-wmp/internal/ttlcache"
 )
 
 const (
@@ -35,6 +35,8 @@ const (
 	DefaultTrackTTL = 1 * time.Hour
 	// DefaultMaxStdoutBytes caps yt-dlp -J stdout so runaway output cannot OOM.
 	DefaultMaxStdoutBytes int64 = 16 << 20
+	// DefaultExecTimeout caps an un-deadline'd catalog yt-dlp command.
+	DefaultExecTimeout = 30 * time.Second
 
 	defaultBinary      = "yt-dlp"
 	defaultStderrLimit = 64 << 10
@@ -42,9 +44,7 @@ const (
 )
 
 // Runner executes an external command and captures stdout, stderr, and error.
-type Runner interface {
-	Output(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
-}
+type Runner = executil.Runner
 
 // LimitedExecRunner invokes real subprocesses with bounded stdout and stderr.
 type LimitedExecRunner struct {
@@ -57,68 +57,15 @@ func (r LimitedExecRunner) Output(ctx context.Context, name string, args ...stri
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxStdoutBytes
 	}
-
-	cmd := exec.CommandContext(ctx, name, args...)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
+	stdout, stderr, err := executil.LimitedRunner{
+		MaxStdout:      maxBytes,
+		MaxStderr:      defaultStderrLimit,
+		DefaultTimeout: DefaultExecTimeout,
+	}.Output(ctx, name, args...)
+	if errors.Is(err, executil.ErrOutputTooLarge) {
+		return stdout, stderr, fmt.Errorf("%w: %w", catalog.ErrOutputTooLarge, err)
 	}
-	stderr := &limitedBuffer{max: defaultStderrLimit}
-	cmd.Stderr = stderr
-
-	if err := cmd.Start(); err != nil {
-		_ = stdoutPipe.Close()
-		return nil, nil, err
-	}
-
-	stdout, readErr := io.ReadAll(io.LimitReader(stdoutPipe, maxBytes+1))
-	if int64(len(stdout)) > maxBytes {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-		return nil, stderr.Bytes(), fmt.Errorf("%w (%d bytes)", catalog.ErrOutputTooLarge, maxBytes)
-	}
-
-	waitErr := cmd.Wait()
-	if readErr != nil {
-		return stdout, stderr.Bytes(), readErr
-	}
-	return stdout, stderr.Bytes(), waitErr
-}
-
-type limitedBuffer struct {
-	max int
-	buf bytes.Buffer
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.max <= 0 {
-		return len(p), nil
-	}
-	remain := b.max - b.buf.Len()
-	if remain > 0 {
-		if len(p) > remain {
-			b.buf.Write(p[:remain])
-		} else {
-			b.buf.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) Bytes() []byte {
-	return b.buf.Bytes()
-}
-
-type cachedTracks struct {
-	tracks  []model.Track
-	expires time.Time
-}
-
-type cachedTrack struct {
-	track   model.Track
-	expires time.Time
+	return stdout, stderr, err
 }
 
 // Client implements catalog.Catalog using `yt-dlp -J`.
@@ -131,9 +78,10 @@ type Client struct {
 	maxStdout     int64
 	now           func() time.Time
 
-	mu          sync.Mutex
-	searchCache map[string]cachedTracks
-	trackCache  map[string]cachedTrack
+	mu              sync.Mutex
+	searchCache     *ttlcache.Cache[string, []model.Track]
+	collectionCache *ttlcache.Cache[string, []catalog.Collection]
+	trackCache      *ttlcache.Cache[string, model.Track]
 }
 
 // Option customizes a Client.
@@ -203,8 +151,6 @@ func New(opts ...Option) *Client {
 		playlistLimit: DefaultPlaylistLimit,
 		maxStdout:     DefaultMaxStdoutBytes,
 		now:           time.Now,
-		searchCache:   make(map[string]cachedTracks),
-		trackCache:    make(map[string]cachedTrack),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -214,6 +160,9 @@ func New(opts ...Option) *Client {
 	if c.runner == nil {
 		c.runner = LimitedExecRunner{MaxBytes: c.maxStdout}
 	}
+	c.searchCache = ttlcache.New[string, []model.Track](c.searchTTL, c.now)
+	c.collectionCache = ttlcache.New[string, []catalog.Collection](c.searchTTL, c.now)
+	c.trackCache = ttlcache.New[string, model.Track](c.trackTTL, c.now)
 	return c
 }
 
@@ -247,14 +196,8 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]model.T
 	}
 
 	key := fmt.Sprintf("%d:%s", limit, strings.ToLower(query))
-	if c.searchTTL > 0 {
-		now := c.now()
-		c.mu.Lock()
-		cached, ok := c.searchCache[key]
-		c.mu.Unlock()
-		if ok && now.Before(cached.expires) {
-			return append([]model.Track(nil), cached.tracks...), nil
-		}
+	if cached, ok := c.searchCache.Get(key); ok {
+		return append([]model.Track(nil), cached...), nil
 	}
 
 	args := []string{
@@ -280,14 +223,7 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]model.T
 
 	tracks := c.extractEntries(env.Entries)
 	c.cacheTracks(tracks)
-	if c.searchTTL > 0 {
-		c.mu.Lock()
-		c.searchCache[key] = cachedTracks{
-			tracks:  append([]model.Track(nil), tracks...),
-			expires: c.now().Add(c.searchTTL),
-		}
-		c.mu.Unlock()
-	}
+	c.searchCache.Set(key, append([]model.Track(nil), tracks...))
 	return append([]model.Track(nil), tracks...), nil
 }
 
@@ -299,13 +235,9 @@ func (c *Client) Track(ctx context.Context, idOrURL string) (model.Track, error)
 	}
 
 	vid := model.VideoID(idOrURL)
-	if vid != "" && c.trackTTL > 0 {
-		now := c.now()
-		c.mu.Lock()
-		cached, ok := c.trackCache[vid]
-		c.mu.Unlock()
-		if ok && now.Before(cached.expires) {
-			return cached.track, nil
+	if vid != "" {
+		if cached, ok := c.trackCache.Get(vid); ok {
+			return cached, nil
 		}
 	}
 
@@ -410,6 +342,11 @@ func (c *Client) SearchCollections(ctx context.Context, tab catalog.SearchTab, q
 		limit = MaxSearchLimit
 	}
 
+	key := fmt.Sprintf("%s:%d:%s", tab, limit, strings.ToLower(query))
+	if cached, ok := c.collectionCache.Get(key); ok {
+		return append([]catalog.Collection(nil), cached...), nil
+	}
+
 	searchURL := "https://www.youtube.com/results?search_query=" + url.QueryEscape(query) + "&sp=EgIQAw%3D%3D"
 	args := []string{
 		"-J",
@@ -457,6 +394,7 @@ func (c *Client) SearchCollections(ctx context.Context, tab catalog.SearchTab, q
 			ThumbnailURL: pickThumbnail(entry.Thumbnails, entry.Thumbnail, id),
 		})
 	}
+	c.collectionCache.Set(key, append([]catalog.Collection(nil), out...))
 	return out, nil
 }
 
@@ -492,15 +430,12 @@ func (c *Client) cacheTracks(tracks []model.Track) {
 	if c.trackTTL <= 0 || len(tracks) == 0 {
 		return
 	}
-	expires := c.now().Add(c.trackTTL)
-	c.mu.Lock()
 	for _, tr := range tracks {
 		if tr.ID == "" {
 			continue
 		}
-		c.trackCache[tr.ID] = cachedTrack{track: tr, expires: expires}
+		c.trackCache.Set(tr.ID, tr)
 	}
-	c.mu.Unlock()
 }
 
 type ytdlpEnvelope struct {
@@ -628,12 +563,5 @@ func isWebPURL(raw string) bool {
 }
 
 func ytdlpError(op, target string, err error, stderr []byte) error {
-	msg := strings.TrimSpace(string(stderr))
-	if len(msg) > 1000 {
-		msg = "..." + msg[len(msg)-1000:]
-	}
-	if msg != "" {
-		return fmt.Errorf("yt-dlp %s %q: %w: %s", op, target, err, msg)
-	}
-	return fmt.Errorf("yt-dlp %s %q: %w", op, target, err)
+	return executil.FormatCommandError("yt-dlp "+op, target, nil, err, stderr)
 }

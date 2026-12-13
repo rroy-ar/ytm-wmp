@@ -223,8 +223,8 @@ func TestVideoID(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {
-			if got := videoID(tt.target); got != tt.want {
-				t.Fatalf("videoID(%q) = %q, want %q", tt.target, got, tt.want)
+			if got := VideoID(tt.target); got != tt.want {
+				t.Fatalf("VideoID(%q) = %q, want %q", tt.target, got, tt.want)
 			}
 		})
 	}
@@ -390,5 +390,16 @@ func TestResolveTimeoutKillsRealSubprocess(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("timed-out Resolve took %v, expected prompt kill", elapsed)
+	}
+}
+
+func TestResolveWrapsCauseErrorForErrorsIs(t *testing.T) {
+	runner := &ctxRunner{fn: func(context.Context) ([]byte, []byte, error) {
+		return nil, []byte("https://rr1.googlevideo.com/videoplayback?expire=999&sig=abc"), ErrOutputTooLarge
+	}}
+	resolver := New(WithRunner(runner))
+	_, err := resolver.Resolve(context.Background(), "dQw4w9WgXcQ")
+	if !errors.Is(err, ErrResolve) || !errors.Is(err, ErrOutputTooLarge) {
+		t.Fatalf("err = %v, want both ErrResolve and ErrOutputTooLarge", err)
 	}
 }

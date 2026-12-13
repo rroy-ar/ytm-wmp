@@ -5,17 +5,16 @@
 package ytdlp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/rroy-ar/ytm-wmp/internal/executil"
 	"github.com/rroy-ar/ytm-wmp/internal/model"
+	"github.com/rroy-ar/ytm-wmp/internal/ttlcache"
 )
 
 const (
@@ -44,9 +43,7 @@ var (
 
 // Runner executes an external command and returns stdout, stderr, and the
 // process error separately. Tests replace this with a fake.
-type Runner interface {
-	Output(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
-}
+type Runner = executil.Runner
 
 // ExecRunner is the production Runner with bounded stdout and stderr.
 type ExecRunner struct {
@@ -58,63 +55,14 @@ func (r ExecRunner) Output(ctx context.Context, name string, args ...string) ([]
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxStdoutBytes
 	}
-
-	cmd := exec.CommandContext(ctx, name, args...)
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, err
+	stdout, stderr, err := executil.LimitedRunner{
+		MaxStdout: maxBytes,
+		MaxStderr: defaultStderrLimit,
+	}.Output(ctx, name, args...)
+	if errors.Is(err, executil.ErrOutputTooLarge) {
+		return stdout, stderr, fmt.Errorf("%w: %w", ErrOutputTooLarge, err)
 	}
-	stderr := &limitedBuffer{max: defaultStderrLimit}
-	cmd.Stderr = stderr
-
-	if err := cmd.Start(); err != nil {
-		_ = stdoutPipe.Close()
-		return nil, nil, err
-	}
-
-	stdout, readErr := io.ReadAll(io.LimitReader(stdoutPipe, maxBytes+1))
-	if int64(len(stdout)) > maxBytes {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-		return nil, stderr.Bytes(), fmt.Errorf("%w (%d bytes)", ErrOutputTooLarge, maxBytes)
-	}
-
-	waitErr := cmd.Wait()
-	if readErr != nil {
-		return stdout, stderr.Bytes(), readErr
-	}
-	return stdout, stderr.Bytes(), waitErr
-}
-
-type limitedBuffer struct {
-	max int
-	buf bytes.Buffer
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.max <= 0 {
-		return len(p), nil
-	}
-	remain := b.max - b.buf.Len()
-	if remain > 0 {
-		if len(p) > remain {
-			b.buf.Write(p[:remain])
-		} else {
-			b.buf.Write(p)
-		}
-	}
-	return len(p), nil
-}
-
-func (b *limitedBuffer) Bytes() []byte {
-	return b.buf.Bytes()
-}
-
-type cachedStream struct {
-	info    model.StreamInfo
-	expires time.Time
+	return stdout, stderr, err
 }
 
 // Resolver resolves targets and caches the resulting URL by video ID.
@@ -126,7 +74,7 @@ type Resolver struct {
 	now     func() time.Time
 
 	mu    sync.Mutex
-	cache map[string]cachedStream
+	cache *ttlcache.Cache[string, model.StreamInfo]
 }
 
 // Option customizes a Resolver; it is only used by tests and main wiring.
@@ -178,11 +126,11 @@ func New(opts ...Option) *Resolver {
 		ttl:     DefaultTTL,
 		timeout: DefaultResolveTimeout,
 		now:     time.Now,
-		cache:   make(map[string]cachedStream),
 	}
 	for _, opt := range opts {
 		opt(r)
 	}
+	r.cache = ttlcache.New[string, model.StreamInfo](r.ttl, r.now)
 	return r
 }
 
@@ -216,16 +164,14 @@ func (r *Resolver) Resolve(ctx context.Context, target string) (model.StreamInfo
 	}
 
 	key := cacheKey(target)
-	now := r.now()
+	if cached, ok := r.cache.Get(key); ok {
+		return cached, nil
+	}
 
 	r.mu.Lock()
-	cached, ok := r.cache[key]
 	binary := r.binary
 	timeout := r.timeout
 	r.mu.Unlock()
-	if ok && now.Before(cached.expires) {
-		return cached.info, nil
-	}
 
 	args := []string{
 		"-f", "bestaudio/best",
@@ -260,10 +206,7 @@ func (r *Resolver) Resolve(ctx context.Context, target string) (model.StreamInfo
 	info := model.StreamInfo{URL: streamURL}
 	if r.ttl > 0 {
 		info.ExpiresAt = r.now().Add(r.ttl)
-
-		r.mu.Lock()
-		r.cache[key] = cachedStream{info: info, expires: info.ExpiresAt}
-		r.mu.Unlock()
+		r.cache.Set(key, info)
 	}
 
 	return info, nil
@@ -272,15 +215,11 @@ func (r *Resolver) Resolve(ctx context.Context, target string) (model.StreamInfo
 // Forget drops a cached URL. Playback calls it after a zero-frame stream so the
 // next attempt resolves a fresh signature.
 func (r *Resolver) Forget(target string) {
-	key := cacheKey(strings.TrimSpace(target))
-
-	r.mu.Lock()
-	delete(r.cache, key)
-	r.mu.Unlock()
+	r.cache.Delete(cacheKey(strings.TrimSpace(target)))
 }
 
 func cacheKey(target string) string {
-	if id := videoID(target); id != "" {
+	if id := model.VideoID(target); id != "" {
 		return id
 	}
 	return target
@@ -289,7 +228,7 @@ func cacheKey(target string) string {
 // resolveTarget turns a bare video ID into a URL yt-dlp reliably recognizes.
 // URLs and search queries are passed through untouched.
 func resolveTarget(target string) string {
-	if isVideoID(target) {
+	if model.IsVideoID(target) {
 		return "https://www.youtube.com/watch?v=" + target
 	}
 	return target
@@ -306,14 +245,6 @@ func IsVideoID(s string) bool {
 	return model.IsVideoID(s)
 }
 
-func videoID(target string) string {
-	return model.VideoID(target)
-}
-
-func isVideoID(s string) bool {
-	return model.IsVideoID(s)
-}
-
 func firstNonEmptyLine(out []byte) string {
 	for _, line := range strings.Split(string(out), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -324,12 +255,5 @@ func firstNonEmptyLine(out []byte) string {
 }
 
 func resolveError(target string, err error, stderr []byte) error {
-	msg := strings.TrimSpace(string(stderr))
-	if len(msg) > 1000 {
-		msg = "..." + msg[len(msg)-1000:]
-	}
-	if msg != "" {
-		return fmt.Errorf("%w for %q: %v: %s", ErrResolve, target, err, msg)
-	}
-	return fmt.Errorf("%w for %q: %v", ErrResolve, target, err)
+	return executil.FormatCommandError("yt-dlp", target, ErrResolve, err, stderr)
 }

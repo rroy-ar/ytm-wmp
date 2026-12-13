@@ -221,6 +221,11 @@ func TestTabCatalogPlaylistsSupport(t *testing.T) {
 	if len(cols) != 1 || cols[0].ID != "PLabc1234567890" || cols[0].Kind != catalog.CollectionPlaylist || cols[0].Subtitle != "Synth Channel" {
 		t.Fatalf("cols = %+v", cols)
 	}
+	cols[0].Title = "mutated"
+	cachedCols, err := client.SearchCollections(context.Background(), catalog.TabPlaylists, "SynthWave", 5)
+	if err != nil || len(cachedCols) != 1 || cachedCols[0].Title != "Synthwave Mix" {
+		t.Fatalf("cached SearchCollections = %+v, err=%v", cachedCols, err)
+	}
 
 	detail, err := client.BrowseCollection(context.Background(), cols[0])
 	if err != nil || len(detail.Tracks) != 2 {

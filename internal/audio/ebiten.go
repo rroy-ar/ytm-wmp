@@ -19,10 +19,17 @@ type pcmPlayer interface {
 	Play()
 	Pause()
 	PauseAndStopReading()
+	// IsPlaying turns false once the source has ended and every buffered
+	// sample has been handed to the device (or while paused).
+	IsPlaying() bool
 	Position() time.Duration
 	SetVolume(float64)
 	Volume() float64
 }
+
+// drainPollInterval is how often Play checks whether the player has finished
+// the samples it still buffers after the source reached EOF.
+const drainPollInterval = 10 * time.Millisecond
 
 type pcmBufferSizer interface {
 	SetBufferSize(time.Duration)
@@ -49,6 +56,7 @@ type EbitenSink struct {
 	balance      float64
 	visRing      *VisRing
 	pausePending bool
+	paused       bool
 	volume       float64
 	bufferSize   time.Duration
 	lastPos      time.Duration
@@ -106,7 +114,8 @@ func (s *EbitenSink) Init() error {
 	return s.initErr
 }
 
-// Play consumes src until it ends or ctx is canceled.
+// Play consumes src until it ends or ctx is canceled. On a natural end it
+// returns only after the samples still buffered in the player were heard.
 //
 // The player asks the ffmpeg pipe for data on its own goroutine. On teardown we
 // close the source first: a read blocked on a stalled network pipe must return
@@ -169,6 +178,7 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 	player.SetVolume(vol)
 	paused := startPaused || s.pausePending
 	s.pausePending = false
+	s.paused = paused
 	if paused {
 		player.Pause()
 	} else {
@@ -183,8 +193,31 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 		return ctx.Err()
 	case <-src.Done():
 		slog.Debug("audio source done", "err", src.Err(), "frames", src.Frames())
+		err := s.drain(ctx, player)
 		s.teardown(player, src, false)
-		return nil
+		return err
+	}
+}
+
+// drain waits until player has played everything it buffered before the source
+// ended. The player reads ahead by its whole buffer (0.5s by default), so
+// tearing it down right at source EOF would cut off the end of the track. A
+// user pause simply extends the wait.
+func (s *EbitenSink) drain(ctx context.Context, player pcmPlayer) error {
+	ticker := time.NewTicker(drainPollInterval)
+	defer ticker.Stop()
+	for {
+		s.mu.Lock()
+		done := s.player != player || (!s.paused && !player.IsPlaying())
+		s.mu.Unlock()
+		if done {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -193,6 +226,7 @@ func (s *EbitenSink) Play(ctx context.Context, src Source) error {
 func (s *EbitenSink) Begin() {
 	s.mu.Lock()
 	s.pausePending = false
+	s.paused = false
 	s.lastPos = 0
 	s.mu.Unlock()
 }
@@ -265,6 +299,7 @@ func (s *EbitenSink) Pause() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pausePending = true
+	s.paused = true
 	if s.player != nil {
 		s.player.Pause()
 	}
@@ -275,6 +310,7 @@ func (s *EbitenSink) Resume() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pausePending = false
+	s.paused = false
 	if s.player != nil {
 		s.player.Play()
 	}

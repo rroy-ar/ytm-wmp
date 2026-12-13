@@ -33,6 +33,78 @@ func TestEbitenSinkPlaysUntilSourceEnds(t *testing.T) {
 	}
 }
 
+func TestEbitenSinkDrainsBufferedTailAfterSourceEnds(t *testing.T) {
+	player := newFakePlayer(&recorder{})
+	player.setBuffered(true)
+	src := newSinkSource()
+	sink := newEbitenSink(factoryFor(player))
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- sink.Play(context.Background(), src) }()
+	waitPlayerStart(t, player)
+
+	assertStillPlaying := func(when string) {
+		t.Helper()
+		select {
+		case err := <-errCh:
+			t.Fatalf("Play returned %v %s, cutting off the buffered tail", err, when)
+		case <-time.After(5 * drainPollInterval):
+		}
+		if got := player.stopCount(); got != 0 {
+			t.Fatalf("PauseAndStopReading calls = %d %s, want 0", got, when)
+		}
+	}
+
+	src.finish()
+	assertStillPlaying("while samples were buffered")
+
+	// A paused player also reports IsPlaying() == false; that is not the end.
+	sink.Pause()
+	assertStillPlaying("while paused during the drain")
+	sink.Resume()
+
+	player.setBuffered(false)
+	if err := waitPlayback(t, errCh); err != nil {
+		t.Fatalf("Play = %v, want nil", err)
+	}
+}
+
+func TestEbitenSinkCancelAndCloseInterruptDrain(t *testing.T) {
+	t.Run("cancel", func(t *testing.T) {
+		player := newFakePlayer(&recorder{})
+		player.setBuffered(true)
+		src := newSinkSource()
+		sink := newEbitenSink(factoryFor(player))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- sink.Play(ctx, src) }()
+		waitPlayerStart(t, player)
+
+		src.finish()
+		cancel()
+		if err := waitPlayback(t, errCh); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Play = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("close", func(t *testing.T) {
+		player := newFakePlayer(&recorder{})
+		player.setBuffered(true)
+		src := newSinkSource()
+		sink := newEbitenSink(factoryFor(player))
+		errCh := make(chan error, 1)
+		go func() { errCh <- sink.Play(context.Background(), src) }()
+		waitPlayerStart(t, player)
+
+		src.finish()
+		sink.Close()
+		if err := waitPlayback(t, errCh); err != nil {
+			t.Fatalf("Play = %v, want nil", err)
+		}
+	})
+}
+
 func TestEbitenSinkCancelClosesSourceBeforeStoppingReader(t *testing.T) {
 	recorder := &recorder{}
 	player := newFakePlayer(recorder)
@@ -315,6 +387,7 @@ type fakePlayer struct {
 	pauses        int
 	stops         int
 	playing       bool
+	buffered      bool // samples remain after the source ended
 	volume        float64
 	bufferSize    time.Duration
 	position      time.Duration
@@ -358,7 +431,13 @@ func (p *fakePlayer) PauseAndStopReading() {
 func (p *fakePlayer) IsPlaying() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.playing
+	return p.playing && p.buffered
+}
+
+func (p *fakePlayer) setBuffered(buffered bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.buffered = buffered
 }
 
 func (p *fakePlayer) Position() time.Duration {
@@ -642,6 +721,7 @@ func (p *stalledReaderPlayer) PauseAndStopReading() {
 	<-p.readerDone
 }
 
+func (p *stalledReaderPlayer) IsPlaying() bool         { return false }
 func (p *stalledReaderPlayer) Position() time.Duration { return 0 }
 func (p *stalledReaderPlayer) SetVolume(float64)       {}
 func (p *stalledReaderPlayer) Volume() float64         { return 1 }

@@ -91,6 +91,7 @@ func (g *Game) drawMainWindow(screen *ebiten.Image) {
 	}
 	g.drawSprite(screen, titleName, image.Pt(0, 0))
 
+	g.drawMinimizeButton(screen)
 	if g.pointer.Active() == WidgetMainShade && g.pointer.Pressed() && g.view.HasSprite(skin.MainShadeActive) {
 		g.drawSprite(screen, skin.MainShadeActive, MainShadeBounds.Min)
 	} else if g.view.HasSprite(skin.MainShadeButton) {
@@ -330,6 +331,7 @@ func (g *Game) drawMainShade(screen *ebiten.Image) {
 		}
 	}
 
+	g.drawMinimizeButton(screen)
 	shadePressed := g.pointer.Active() == WidgetMainShade && g.pointer.Pressed()
 	if shadePressed && g.view.HasSprite(skin.MainShadeBtnDepressed) {
 		g.drawSprite(screen, skin.MainShadeBtnDepressed, MainShadeBounds.Min)
@@ -345,6 +347,14 @@ func (g *Game) drawMainShade(screen *ebiten.Image) {
 		g.drawSprite(screen, skin.MainCloseActive, MainCloseBounds.Min)
 	} else if g.view.HasSprite(skin.MainCloseButton) {
 		g.drawSprite(screen, skin.MainCloseButton, MainCloseBounds.Min)
+	}
+}
+
+func (g *Game) drawMinimizeButton(screen *ebiten.Image) {
+	if g.pointer.Active() == WidgetMainMinimize && g.pointer.Pressed() && g.view.HasSprite(skin.MainMinimizeActive) {
+		g.drawSprite(screen, skin.MainMinimizeActive, MainMinimizeBounds.Min)
+	} else if g.view.HasSprite(skin.MainMinimizeButton) {
+		g.drawSprite(screen, skin.MainMinimizeButton, MainMinimizeBounds.Min)
 	}
 }
 

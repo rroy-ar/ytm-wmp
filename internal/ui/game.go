@@ -88,6 +88,7 @@ const (
 	actionToggleSettings
 	actionFocusSearch
 	actionOpenSkinPicker
+	actionMinimize
 	actionQuit
 )
 
@@ -310,6 +311,8 @@ type Game struct {
 	windowResizer     func(w, h int)
 	windowStatePoller func() (focused, minimized bool)
 	lastCanvasHeight  int
+	windowControls    WindowControls
+	winDrag           windowDrag
 
 	panels       [3]panelSlot
 	bottom       bottomMode
@@ -553,7 +556,9 @@ func (g *Game) Update() error {
 	if justPressed {
 		pt := image.Pt(cursorX, cursorY)
 		g.updatePanelFocus(pt)
-		g.handleTitlebarDoubleClick(pt, now)
+		if !g.handleTitlebarDoubleClick(pt, now) {
+			g.beginWindowDrag(ebiten.CursorPositionF())
+		}
 		if g.searchFocused && !pt.In(offsetRect(SearchInputBounds, plTop)) && !pt.In(EjectButtonBounds) {
 			g.searchFocused = false
 		}
@@ -573,6 +578,11 @@ func (g *Game) Update() error {
 				g.onBrowserRowRightClick(rowIdx)
 			}
 		}
+	}
+
+	if g.winDrag.armed {
+		x, y := ebiten.CursorPositionF()
+		g.updateWindowDrag(x, y, mousePressed)
 	}
 
 	widgets := g.activeWidgets()

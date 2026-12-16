@@ -15,6 +15,7 @@ import (
 var widgetActions = map[string]uiAction{
 	WidgetMainShade:      actionToggleMainShade,
 	WidgetMainDoubleSize: actionToggleDoubleSize,
+	WidgetMainMinimize:   actionMinimize,
 	WidgetMainClose:      actionQuit,
 	WidgetMainTime:       actionToggleTimeMode,
 	WidgetMainVis:        actionCycleVis,
@@ -45,6 +46,10 @@ func (g *Game) dispatchAction(a uiAction) {
 		g.markConfigDirty()
 	case actionToggleDoubleSize:
 		g.toggleDoubleSize()
+	case actionMinimize:
+		if g.windowControls.Minimize != nil {
+			g.windowControls.Minimize()
+		}
 	case actionQuit:
 		g.quitRequested = true
 	case actionToggleTimeMode:
@@ -237,31 +242,35 @@ func (g *Game) handleKeys() {
 	}
 }
 
-func (g *Game) handleTitlebarDoubleClick(pt image.Point, now time.Time) {
-	panel := -1
+// titlebarPanelAt returns the panel whose title bar contains pt, excluding the
+// window buttons on its right edge.
+func (g *Game) titlebarPanelAt(pt image.Point) (panelKind, bool) {
 	switch {
 	case pt.Y >= 0 && pt.Y < ShadeWindowHeight:
-		if (!g.mainShaded() && pt.X >= 0 && pt.X < 254) || (g.mainShaded() && pt.X >= 0 && pt.X < 168) {
-			panel = int(panelMain)
+		if (!g.mainShaded() && pt.X >= 0 && pt.X < MainMinimizeBounds.Min.X) || (g.mainShaded() && pt.X >= 0 && pt.X < 168) {
+			return panelMain, true
 		}
 	case g.showEQ() && pt.Y >= g.eqTop() && pt.Y < g.eqTop()+ShadeWindowHeight:
 		if !g.eqShaded() && pt.X >= 0 && pt.X < 254 {
-			panel = int(panelEQ)
+			return panelEQ, true
 		} else if g.eqShaded() && ((pt.X >= 0 && pt.X < 61) || (pt.X > 158 && pt.X < 164) || (pt.X > 206 && pt.X < 254)) {
-			panel = int(panelEQ)
+			return panelEQ, true
 		}
 	case g.showPL() && (!g.inBrowser() || g.plShaded()) && pt.Y >= g.plTop() && pt.Y < g.plTop()+ShadeWindowHeight:
 		if pt.X >= 0 && pt.X < 254 {
-			panel = int(panelPlaylist)
+			return panelPlaylist, true
 		}
 	}
-	if panel < 0 {
-		return
+	return 0, false
+}
+
+// handleTitlebarDoubleClick observes a press and reports whether it completed a
+// double-click, which toggles WindowShade for that panel.
+func (g *Game) handleTitlebarDoubleClick(pt image.Point, now time.Time) bool {
+	pKind, ok := g.titlebarPanelAt(pt)
+	if !ok || !g.titleClick.Observe(int(pKind), now) {
+		return false
 	}
-	if !g.titleClick.Observe(panel, now) {
-		return
-	}
-	pKind := panelKind(panel)
 	g.panels[pKind].shaded = !g.panels[pKind].shaded
 	switch pKind {
 	case panelMain:
@@ -274,6 +283,7 @@ func (g *Game) handleTitlebarDoubleClick(pt image.Point, now time.Time) {
 	}
 	g.syncWindowSize()
 	g.markConfigDirty()
+	return true
 }
 
 func (g *Game) updatePanelFocus(pt image.Point) {

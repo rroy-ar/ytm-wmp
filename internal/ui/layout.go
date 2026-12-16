@@ -37,6 +37,7 @@ const (
 
 	WidgetMainClose      = "main.close"
 	WidgetMainShade      = "main.shade"
+	WidgetMainMinimize   = "main.minimize"
 	WidgetMainDoubleSize = "main.double_size"
 	WidgetMainTime       = "main.time"
 	WidgetMainVis        = "main.vis"
@@ -158,6 +159,7 @@ var playlistRowWidgetIDs = [VisiblePlaylistRows]string{
 // focus checks, and rendering.
 var (
 	EjectButtonBounds    = image.Rect(136, 89, 158, 105)
+	MainMinimizeBounds   = image.Rect(244, 3, 253, 12)
 	MainShadeBounds      = image.Rect(254, 3, 263, 12)
 	MainCloseBounds      = image.Rect(264, 3, 273, 12)
 	MainDoubleSizeBounds = image.Rect(10, 47, 18, 55)
@@ -258,6 +260,7 @@ var mainWidgets = []Widget{
 }
 
 var mainControlWidgets = []Widget{
+	{ID: WidgetMainMinimize, Bounds: MainMinimizeBounds},
 	{ID: WidgetMainShade, Bounds: MainShadeBounds},
 	{ID: WidgetMainClose, Bounds: MainCloseBounds},
 	{ID: WidgetMainDoubleSize, Bounds: MainDoubleSizeBounds},
@@ -282,6 +285,7 @@ var mainShadeWidgets = []Widget{
 	{ID: WidgetMainShadeNext, Bounds: MainShadeNextBounds},
 	{ID: WidgetMainShadeEject, Bounds: MainShadeEjectBounds},
 	{ID: WidgetMainShadePos, Bounds: MainShadePosBounds},
+	{ID: WidgetMainMinimize, Bounds: MainMinimizeBounds},
 	{ID: WidgetMainShade, Bounds: MainShadeBounds},
 	{ID: WidgetMainClose, Bounds: MainCloseBounds},
 }

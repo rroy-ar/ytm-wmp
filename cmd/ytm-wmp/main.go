@@ -60,6 +60,7 @@ func run() error {
 	playlistFlag := flag.String("playlist", "", "YouTube/YTM playlist URL or ID to load at startup")
 	autoplayFlag := flag.Bool("autoplay", true, "queue YouTube Music radio suggestions when the queue ends")
 	mprisFlag := flag.Bool("mpris", true, "enable Linux MPRIS D-Bus media controls")
+	borderlessFlag := flag.Bool("borderless", true, "hide the OS title bar and drag the window by the skin's title bars")
 	versionFlag := flag.Bool("version", false, "print version and exit")
 	debug := flag.Bool("debug", false, "enable debug logging")
 	flag.Parse()
@@ -211,6 +212,13 @@ func run() error {
 		}),
 		ui.WithBufferApplier(sink.SetBufferSize),
 	}
+	if *borderlessFlag {
+		gameOpts = append(gameOpts, ui.WithWindowControls(ui.WindowControls{
+			Position: ebiten.WindowPosition,
+			Move:     ebiten.SetWindowPosition,
+			Minimize: ebiten.MinimizeWindow,
+		}))
+	}
 	if len(startupWarnings) > 0 {
 		gameOpts = append(gameOpts, ui.WithStartupWarning(strings.Join(startupWarnings, "; ")))
 	}
@@ -239,6 +247,7 @@ func run() error {
 	ebiten.SetWindowTitle("ytm-wmp")
 	ebiten.SetWindowSize(winW, winH)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)
+	ebiten.SetWindowDecorated(!*borderlessFlag)
 	ebiten.SetScreenClearedEveryFrame(false)
 	if err := ebiten.RunGame(game); err != nil {
 		return fmt.Errorf("run game: %w", err)

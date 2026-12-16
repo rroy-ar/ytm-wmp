@@ -31,6 +31,7 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 	"github.com/rroy-ar/ytm-wmp/internal/store"
 	"github.com/rroy-ar/ytm-wmp/internal/ui"
+	"github.com/rroy-ar/ytm-wmp/internal/winshape"
 	"github.com/rroy-ar/ytm-wmp/internal/ytdlp"
 )
 
@@ -218,6 +219,9 @@ func run() error {
 			Move:     ebiten.SetWindowPosition,
 			Minimize: ebiten.MinimizeWindow,
 		}))
+		shaper := winshape.New()
+		defer shaper.Close()
+		gameOpts = append(gameOpts, ui.WithWindowShaper(shaper.Set))
 	}
 	if len(startupWarnings) > 0 {
 		gameOpts = append(gameOpts, ui.WithStartupWarning(strings.Join(startupWarnings, "; ")))
@@ -249,7 +253,7 @@ func run() error {
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeDisabled)
 	ebiten.SetWindowDecorated(!*borderlessFlag)
 	ebiten.SetScreenClearedEveryFrame(false)
-	if err := ebiten.RunGame(game); err != nil {
+	if err := ebiten.RunGameWithOptions(game, &ebiten.RunGameOptions{ScreenTransparent: *borderlessFlag}); err != nil {
 		return fmt.Errorf("run game: %w", err)
 	}
 	return nil

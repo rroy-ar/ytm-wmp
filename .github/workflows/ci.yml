@@ -42,6 +42,9 @@ jobs:
           go vet ./...
           go build ./...
 
+      - name: Check design rules
+        run: go run ./tools/designlint
+
       - name: Run tests
         run: xvfb-run -a go test ./...
 

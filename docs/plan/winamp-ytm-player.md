@@ -232,6 +232,7 @@ internal/m3u/                #EXTM3U parser and formatter for YouTube URLs/IDs
 internal/winshape/           X11 SHAPE outline for the borderless window (no-op elsewhere)
 internal/mpris/              pure-Go Linux MPRIS2 D-Bus server (org.mpris.MediaPlayer2)
 assets/dev-skin/             original loose BMPs; no copyrighted skins
+tools/designlint/            stdlib-only linter for the design decisions in this plan and the ADRs
 docs/adr/                    short decision records (0001-0005)
 ```
 
@@ -248,12 +249,16 @@ ui -> skinview -> skin + ebiten
 ui -> playback, catalog, artwork, model, store, m3u (never ytdlp)
 playback -> audio, model (never ui, catalog, or ytdlp)
 catalog -> model (never ebiten, ui, playback, or ytdlp)
-artwork -> stdlib + x/image only (never ebiten, ui, or playback)
+artwork -> store (AtomicWriteFile), x/image (never ebiten, ui, or playback)
 store -> model (never ebiten, ui, playback, or ytdlp)
 m3u -> model (never ebiten, ui, playback, or ytdlp)
 ytdlp -> model (never audio)
 skin must not import ebiten
 ```
+
+`tools/designlint` enforces this list, the rules under "Runtime flow", and the
+alternatives rejected in the ADRs. Run it with `make lint`; `-rules` lists each
+rule with the section it comes from.
 
 The `StreamInfo` seam and ID-parsing seam are resolved in `internal/model`:
 `StreamInfo` (`audio.StreamInfo` alias) and `VideoID` / `IsVideoID` /
@@ -1141,7 +1146,7 @@ Each chunk must have a visible/audible demo and not regress v1.
   age-restricted, members-only), and `TestEbitenSinkCancelUnblocksStalledReader`
   stalled-reader teardown verification.
 - Linux CI, packaging, & releases (done): `.github/workflows/ci.yml` runs
-  `gofmt`, `go vet`, `go build`, `xvfb-run -a go test ./...`,
+  `gofmt`, `go vet`, `go build`, `tools/designlint`, `xvfb-run -a go test ./...`,
   `xvfb-run -a go test -race ./...`, and a 10s `FuzzSkinOpen` smoke pass with
   X11/GL dev headers, `xvfb`, and `dbus`; `assets/devskin.go` embeds `dev-skin`
   for standalone installed binaries, `cmd/ytm-wmp` and `cmd/ytmctl` expose
@@ -1254,6 +1259,7 @@ limitations documented.
 go test ./...
 go test -race ./...
 go vet ./...
+go run ./tools/designlint
 gofmt -l .
 go build ./...
 

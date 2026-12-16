@@ -11,7 +11,7 @@ DESTDIR ?=
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build test check install uninstall clean
+.PHONY: all build test lint check install uninstall clean
 
 all: build
 
@@ -22,6 +22,9 @@ build:
 test:
 	go test -race ./...
 
+lint:
+	go run ./tools/designlint
+
 check:
 	@unformatted=$$(gofmt -l .); \
 	if [ -n "$$unformatted" ]; then \
@@ -30,6 +33,7 @@ check:
 		exit 1; \
 	fi
 	go vet ./...
+	go run ./tools/designlint
 	go build ./...
 	go test -race ./...
 

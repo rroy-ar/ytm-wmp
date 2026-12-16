@@ -27,6 +27,7 @@ Guidelines for coding agents working in `ytm-wmp`.
 | `internal/ui/` | Ebitengine `Game`, immediate-mode hit testing (`Pointer`), docked rack (Main/EQ/Playlist/Browser/Settings, WindowShade, visualizer, toasts), debug overlay |
 | `internal/ui/skinview/` | One-time GPU sheet upload (`ebiten.NewImageFromImage`) and `SubImage` cache with magenta placeholders |
 | `assets/dev-skin/` | Original classic-dimension BMPs embedded via `assets/devskin.go` (`DevSkinFS`) when `-skin` is omitted |
+| `tools/designlint/` | Stdlib-only linter for the design decisions in these documents (`rules.go` holds the tables, `testdata/broken` one violation per rule) |
 | `packaging/` | Linux `.desktop` entry, SVG icon, and `install.sh` (paired with root `Makefile`) |
 | `docs/plan/` | Active execution plan and project status |
 | `docs/adr/` | Architecture Decision Records |
@@ -43,6 +44,13 @@ Guidelines for coding agents working in `ytm-wmp`.
 - **Single playback state owner**: `playback.Controller` owns queue and playback state in one actor goroutine. The UI interacts exclusively via `Command`, `Event`, and atomic `Snapshot`.
 - **Clean subprocess teardown**: always close/kill the `ffmpeg` source before `PauseAndStopReading()`, wait for normal exit after stdout EOF instead of killing during the EOF window, and never log signed stream URLs, cookies, or auth headers.
 - **Test with fakes, gate live tests**: unit tests must pass offline without `yt-dlp`, `ffmpeg`, or network access; live tests stay behind `YTM_LIVE=1` or `YTM_WMP_LIVE_TEST=1`.
+
+### Enforcement
+
+`go run ./tools/designlint` (or `make lint`) checks the rules above and the rejected alternatives in the ADRs; `-rules` lists them with their source document. It runs in CI and in `go test ./...`.
+
+- When it reports a finding, fix the code. Do not edit `tools/designlint/rules.go` to silence it.
+- When the design itself changes, update the document, `rules.go`, and `testdata/broken` in the same commit.
 
 ## Documentation
 
@@ -65,6 +73,7 @@ Guidelines for coding agents working in `ytm-wmp`.
    ```sh
    gofmt -l .
    go vet ./...
+   go run ./tools/designlint
    go build ./...
    go test ./...
    go test -race ./...

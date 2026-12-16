@@ -183,7 +183,9 @@ func (v *View) Sprite(name string) *ebiten.Image {
 	if img, ok := v.placeholders[name]; ok {
 		return img
 	}
-	return v.markMissing(name)
+	// New resolved every sprite in the table, so this name is not in it.
+	v.missing[name] = true
+	return v.unknownPlaceholder
 }
 
 // HasSprite reports whether name resolved cleanly from a loaded skin sheet.

@@ -118,11 +118,7 @@ func TestRepositoryFollowsDesign(t *testing.T) {
 		}
 	}
 
-	findings, err := run(root, []string{"./..."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range findings {
+	for _, f := range checkProgram(prog) {
 		t.Error(f)
 	}
 }

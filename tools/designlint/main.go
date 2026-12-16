@@ -67,6 +67,11 @@ func run(dir string, patterns []string) ([]finding, error) {
 	if err != nil {
 		return nil, err
 	}
+	return checkProgram(prog), nil
+}
+
+// checkProgram applies every rule to an already loaded program.
+func checkProgram(prog *program) []finding {
 	var out []finding
 	seen := make(map[string]bool)
 	for _, r := range allRules {
@@ -91,5 +96,5 @@ func run(dir string, patterns []string) ([]finding, error) {
 			cmp.Compare(a.rule.name, b.rule.name),
 		)
 	})
-	return out, nil
+	return out
 }

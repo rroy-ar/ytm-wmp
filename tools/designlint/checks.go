@@ -392,10 +392,8 @@ func checkAudioTeardown(prog *program, report reporter) {
 			// when its Close comes first. Each stop needs its own Close.
 			closed := false
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
-				if d, ok := n.(*ast.DeferStmt); ok {
-					if sel, ok := d.Call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Close" {
-						return false // runs after the stop, not before
-					}
+				if _, ok := n.(*ast.DeferStmt); ok {
+					return false // deferred calls run after the stop, not before
 				}
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
@@ -565,7 +563,7 @@ func checkNoSecretLogs(prog *program, report reporter) {
 			switch fn.Pkg().Path() {
 			case "log", "log/slog":
 			case "fmt":
-				if fn.Name() != "Errorf" && !strings.HasPrefix(fn.Name(), "Print") {
+				if fn.Name() != "Errorf" && !strings.HasPrefix(fn.Name(), "Print") && !strings.HasPrefix(fn.Name(), "Fprint") {
 					return
 				}
 			default:

@@ -43,6 +43,11 @@ func (s *EbitenSink) StopDeferred() {
 	s.player.PauseAndStopReading() // want audio-teardown
 }
 
+func (s *EbitenSink) StopDeferredClosure() {
+	defer func() { _ = s.src.Close() }()
+	s.player.PauseAndStopReading() // want audio-teardown
+}
+
 func closePlayer(p *ebitenaudio.Player) {
 	_ = p.Close() // want rejected-api
 }

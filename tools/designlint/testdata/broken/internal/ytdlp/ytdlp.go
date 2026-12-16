@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 
@@ -19,5 +20,6 @@ func Resolve(id string) (model.StreamInfo, error) {
 	slog.Debug("resolved", "id", id, "url", info.URL) // want no-secret-logs
 	slog.Debug("resolved", "info", info)              // want no-secret-logs
 	streamURL := info.URL
-	return info, fmt.Errorf("opening %s", streamURL) // want no-secret-logs
+	_, _ = fmt.Fprintf(io.Discard, "url=%s", streamURL) // want no-secret-logs
+	return info, fmt.Errorf("opening %s", streamURL)    // want no-secret-logs
 }

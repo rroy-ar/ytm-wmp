@@ -2,14 +2,13 @@
 
 Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
-6B (spectrum/oscilloscope visualizer), 6C partial (shade mode + double-size `D`
-button), and 6E (Linux MPRIS2 D-Bus media controls and gapless playback) are complete, and
-`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; remaining optional Phase 6 chunks (`region.txt`
-masks, 6D) and remaining Phase 7 hardening (20-skin `.wsz` corpus
+6B (spectrum/oscilloscope visualizer), 6C (shade mode, double-size `D` button,
+and `region.txt` masks in a borderless window), and 6E (Linux MPRIS2 D-Bus media controls and gapless playback) are complete, and
+`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; the remaining optional Phase 6 chunk (6D) and remaining Phase 7 hardening (20-skin `.wsz` corpus
 smoke check, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-16.
 
 ## 1. Where the project is today
 
@@ -143,8 +142,7 @@ Implemented and covered by tests:
 
 What is still missing:
 
-- Remaining optional Phase 6 fidelity chunks: `region.txt` polygon masks (rest
-  of 6C) and skin browser/cursors (6D).
+- Remaining optional Phase 6 fidelity chunk: skin browser/cursors (6D).
 - Remaining Phase 7 hardening: real `.wsz` skin corpus smoke verification and
   README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, and `v0.2.0` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
@@ -177,8 +175,7 @@ Explicitly out of scope for v1:
 - Account login/library sync. Public catalog first.
 - EQ DSP, spectrum analyzer, shade/double-size/region masks. These are
   independently shippable Phase 6 chunks, not v1 blockers (6A EQ DSP, 6B
-  spectrum/oscilloscope, and 6C shade/double-size have now shipped; `region.txt`
-  masks remain optional).
+  spectrum/oscilloscope, and 6C shade/double-size/region masks have now shipped).
 
 ## 3. Decisions and trade-offs
 
@@ -232,9 +229,10 @@ internal/catalog/ytmusic/    pure-Go InnerTube WEB_REMIX catalog, radio, and tab
 internal/artwork/            thumbnail fetch/decode/resize/disk+LRU cache/prune+stats/placeholder
 internal/store/              versioned atomic config.json, TrackRef queue, debounced saver
 internal/m3u/                #EXTM3U parser and formatter for YouTube URLs/IDs
+internal/winshape/           X11 SHAPE outline for the borderless window (no-op elsewhere)
 internal/mpris/              pure-Go Linux MPRIS2 D-Bus server (org.mpris.MediaPlayer2)
 assets/dev-skin/             original loose BMPs; no copyrighted skins
-docs/adr/                    short decision records (0001-0004)
+docs/adr/                    short decision records (0001-0005)
 ```
 
 `internal/app` and `internal/ui/screens` were sketched early on, but keeping
@@ -480,7 +478,7 @@ Implemented in Phases 1 and 4 (plus `eq_ex.bmp` in 6C):
    against its sheet; a missing or truncated sheet yields a placeholder, not a
    panic.
 8. Return a `Skin` with decoded sheets, `PlaylistStyle`, `VisColors`, and
-   warnings. (`region.txt` polygon masks remain optional Phase 6C work.)
+   warnings, plus one visibility mask per window outlined by `region.txt`.
 
 ### 6.2 BMP handling
 
@@ -678,7 +676,10 @@ hot/active state, and press/release semantics without a retained widget tree.
   clock, mini seek), EQ (`eq_ex.bmp` + fallback volume/balance sliders), and
   Playlist (`pledit.bmp` shade bar + track/duration), persisted in `config.json`,
   plus the clutter-bar `D` double-size toggle (`1X` <-> `2X`, also `Ctrl+D`).
-  Arbitrary floating drags and `region.txt` polygon masks remain deferred/optional.
+  Arbitrary floating drags remain deferred.
+- **Implemented (Phase 6C):** borderless OS window dragged by the skin title
+  bars (`-borderless`, default on) and `region.txt` outlines for Main and EQ,
+  applied to the X11 window by `internal/winshape` (ADR 0005).
 - **Playlist (`internal/ui/playlist.go`):** uses `pledit.bmp` frames for
   top/bottom/scrollbar and `pledit.txt` colors; virtualizes rows;
   click/shift-click/ctrl-click; double-click to play; wheel and scrollbar; popup
@@ -823,9 +824,8 @@ type Config struct {
 
 Sizes are relative: S = a few sessions, M = about a week of evenings, L =
 multiple weeks. The critical path is 0 -> 1 -> 2 -> 3A -> 3B -> 4 -> 5 -> 7.
-Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4, 5, 6A, 6B, and 6C (partial) are
-complete; remaining optional Phase 6 chunks (`region.txt`, 6D–6E) and Phase 7
-are next.
+Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4, 5, 6A, 6B, 6C, and 6E are complete; the
+remaining optional Phase 6 chunk (6D) and Phase 7 are next.
 
 | Phase | Outcome | Size | Status |
 |-------|---------|------|--------|
@@ -836,7 +836,7 @@ are next.
 | 3B | Pure-Go YTM InnerTube `WEB_REMIX` catalog backend | S-M | done |
 | 4 | Complete classic skin system | L | done |
 | 5 | Full player UX and persistence | L | done |
-| 6 | Fidelity: EQ DSP, visualizer, shade/region (optional) | L | in progress (6A, 6B, 6C partial done; 6C `region.txt`, 6D–6E optional) |
+| 6 | Fidelity: EQ DSP, visualizer, shade/region (optional) | L | in progress (6A, 6B, 6C, 6E done; 6D optional) |
 | 7 | Hardening and v0.1 release | M | planned |
 
 ### Phase 0 — Baseline and seams (done)
@@ -1108,13 +1108,14 @@ writes, schema migration.
   renders spectrum bars (with falling peaks) and oscilloscope waveforms at
   `(24, 43, 100, 59)` using `viscolor.txt` (click to cycle Spectrum ->
   Oscilloscope -> Off).
-- **6C Shade/double-size/region masks (Partial):** implemented WindowShade mode
+- **6C Shade/double-size/region masks (Complete):** implemented WindowShade mode
   (`14px` collapsed bars via shade button or titlebar double-click) for Main
   (mini transport, clock, mini seek bar), EQ (`eq_ex.bmp` + fallback volume/balance
   sliders), and Playlist (`pledit.bmp` shade bar + track/duration), persisted in
   `config.json` (`WindowState.Shaded`), plus the main clutter-bar `D` double-size
-  toggle (`1X` <-> `2X`, also `Ctrl+D`). Remaining in 6C: `region.txt` polygon
-  masks and point-in-polygon hit testing.
+  toggle (`1X` <-> `2X`, also `Ctrl+D`). `region.txt` polygons are
+  rasterized in `internal/skin`, masked and hit-tested in `internal/ui`, and
+  applied to a borderless window by `internal/winshape` (ADR 0005).
 - 6D Skin browser/cursors; skin folder scanning; `.cur` if cheap.
 - **6E Gapless/MPRIS/media keys (Complete):** implemented Linux MPRIS2 D-Bus
   integration in `internal/mpris` (`org.mpris.MediaPlayer2.ytm_wmp` +
@@ -1289,6 +1290,10 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `c39667e` feat(winshape): shape the X11 window so cut-away areas click through
+- `9dbc5e0` feat(ui): cut the rack to the skin's region.txt outline
+- `6ab2e08` feat(ui): borderless window dragged by the skin title bars
+- `46a66ff` feat(skin): parse region.txt window outlines into pixel masks
 - `4eab208` docs(plan): extend the commit trail
 - `4eb287b` refactor(playback,ui): drop the gapless switch, keep only crossfade
 - `0fe9cf8` test(audio): start the crossfade read-ahead before checking on it
@@ -1415,5 +1420,4 @@ Recent trail as of this update (newest first):
 
 Next up is the remaining Phase 7 hardening (multi-skin `.wsz` corpus smoke
 testing and README troubleshooting/known limitations) plus remaining optional
-Phase 6 fidelity chunks (`region.txt` polygon masks in 6C and 6D skin
-browser/cursors).
+Phase 6 fidelity work (6D skin browser/cursors).

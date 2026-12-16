@@ -172,6 +172,7 @@ go run ./cmd/ytm-wmp -autoplay=false -debug
 | `-playlist` | *(empty)* | Load a YouTube/YTM playlist/album URL/ID or local `.m3u`/`.m3u8` |
 | `-url` | *(demo track)* | Repeatable video ID, watch URL, or search query for the initial queue (also accepts positional args) |
 | `-autoplay` | `true` | Automatically queue YouTube Music Up Next radio tracks when the queue ends |
+| `-borderless` | `true` | Hide the OS title bar and drag the window by the skin's title bars; `false` also turns off `region.txt` outlines |
 | `-mpris` | `true` | Enable Linux MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.ytm_wmp`) |
 | `-version` | `false` | Print version and exit |
 | `-debug` | `false` | Enable verbose debug logging |
@@ -219,7 +220,7 @@ go run ./cmd/ytmctl artwork 0wRYvsfhsR8
 
 ### Mouse Interactions
 
-- **Main Window**: Transport buttons (`Prev`, `Play`, `Pause`, `Stop`, `Next`, `Eject` to open search), click time display to toggle elapsed/remaining, volume/balance/seek sliders, `SHUF`/`REP`/`EQ`/`PL` toggles, clutter-bar `D` (`1X`/`2X`), `SK` skin picker, click visualizer box to cycle modes, shade button or titlebar double-click for WindowShade.
+- **Main Window**: Transport buttons (`Prev`, `Play`, `Pause`, `Stop`, `Next`, `Eject` to open search), click time display to toggle elapsed/remaining, volume/balance/seek sliders, `SHUF`/`REP`/`EQ`/`PL` toggles, clutter-bar `D` (`1X`/`2X`), `SK` skin picker, click visualizer box to cycle modes, minimize button, shade button or titlebar double-click for WindowShade. Drag any skin title bar to move the window.
 - **Equalizer**: `ON`, `AUTO`, `PRESETS`, `+12dB`/`0dB`/`-12dB` reset points, preamp + 10-band sliders, shade mode with mini volume/balance.
 - **Playlist & Browser**: Click / `Ctrl+Click` / `Shift+Click` selection, drag songs (single or multi-selected) to reorder the playlist (or drag tracks in the browser `QUEUE` tab; `Esc` cancels drag), double-click to play or drill into collections (`<BACK`), right-click search results to enqueue, `ADD`/`REM`/`SEL`/`MISC`/`LIST` popup menus (including M3U save/load), middle/right-click search box to paste, and `SONGS` / `PLAYLST` / `ALBUMS` / `ARTISTS` / `QUEUE` tabs.
 
@@ -369,6 +370,7 @@ Architectural Decision Records live in [`docs/adr/`](docs/adr/). Summary of the 
 | **Window Model** ([ADR 0002](docs/adr/0002-single-window-model.md)) | Single OS window with a docked/stacked Winamp rack | Ebitengine owns one OS window per process. Resizing only on discrete panel/shade/scale toggles avoids X11/Wayland compositor flicker and keeps hit-testing simple and deterministic. |
 | **Concurrency & Catalog Split** ([ADR 0003](docs/adr/0003-playback-actor-and-catalog-split.md)) | Single playback actor + separate `catalog` and `ytdlp` packages | Eliminates scattered locks and deadlocks during audio teardown. Isolates YouTube signature/format churn (`yt-dlp -g`) from fast catalog browsing (InnerTube `WEB_REMIX`). |
 | **Gapless Playback** ([ADR 0004](docs/adr/0004-gapless-playback.md)) | Splice consecutive `ffmpeg` sources under a single running player | Keeps the device, EQ filters, and visualizer running across tracks; the UI switches tracks when the splice is actually heard, not when it is buffered. |
+| **Window Shape** ([ADR 0005](docs/adr/0005-borderless-shaped-window.md)) | Borderless window cut with the X11 SHAPE extension | Matches Winamp's `SetWindowRgn`: cut-away areas show and click through to the window behind without needing a compositor. |
 | **Skin Parser** | Pure-Go `internal/skin` with zero GPU imports | Allows fast offline unit tests and `FuzzSkinOpen` fuzzing over untrusted `.wsz` archives with strict byte, pixel, and ZIP-entry caps. |
 | **UI Architecture** | Immediate-mode hit testing (`Pointer`) | Classic Winamp chrome consists of fixed sprite rects with a handful of states; a retained UI framework would add complexity without benefit. |
 | **Persistence** | Versioned JSON (`config.json`, `eq.json`) with atomic temp-file rename + 500 ms debounce | Config and queue metadata are small; SQLite is unnecessary. Signed stream URLs are never persisted to disk. |
@@ -407,7 +409,7 @@ packaging/
 └── install.sh             # User/system install & uninstall script
 Makefile                   # build, test, check, install, uninstall targets
 docs/
-├── adr/                   # Architecture Decision Records (0001–0004)
+├── adr/                   # Architecture Decision Records (0001–0005)
 └── plan/                  # Detailed design & execution plan
 ```
 
@@ -417,6 +419,7 @@ docs/
 
 ### Ready Today
 - Full classic Winamp 2.x `.wsz` skin rendering (Main, Equalizer, Playlist, WindowShade, `1X`–`2X` scaling, hot-reload).
+- Borderless window with `region.txt` outlines for irregularly shaped skins (clicks pass through the cut-away areas on X11).
 - Pure-Go YouTube Music InnerTube catalog (Songs, Playlists, Albums, Artists, Up Next Radio) + `yt-dlp` fallback.
 - Gapless track transitions with an optional crossfade.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.
@@ -424,7 +427,6 @@ docs/
 - Multi-track queue with shuffle bag, repeat modes, history, M3U import/export, and atomic `config.json` persistence.
 
 ### Planned
-- [ ] `region.txt` polygon window masks for irregularly shaped classic skins.
 - [ ] Custom `.cur` cursor support.
 - [ ] MilkDrop visualizer support.
 

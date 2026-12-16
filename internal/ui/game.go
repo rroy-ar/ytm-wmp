@@ -340,6 +340,7 @@ type Game struct {
 	widgetBuf      []Widget
 
 	panelCacheState
+	regionState
 
 	browserPanel
 	playlistPanel
@@ -547,6 +548,7 @@ func (g *Game) Update() error {
 
 	cursorX, cursorY := ebiten.CursorPosition()
 	mousePressed := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
+	cursorX, cursorY, mousePressed = g.filterRegionPointer(cursorX, cursorY, mousePressed)
 	wasMousePressed := g.pointer.Pressed()
 	justPressed := mousePressed && !wasMousePressed
 	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || justPressed) {
@@ -639,6 +641,7 @@ func (g *Game) Update() error {
 	if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
 		g.toggleDebug()
 	}
+	g.syncRegion()
 	g.syncUIDigest(now)
 	return nil
 }
@@ -692,6 +695,7 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	if g.debug {
 		g.drawDebug(screen)
 	}
+	g.drawRegionMask(screen)
 
 	g.lastStamp = g.currentDrawStamp(screen, bounds)
 	g.screenDirty = 0
@@ -734,6 +738,7 @@ func (g *Game) Close() {
 			g.visImg.Deallocate()
 			g.visImg = nil
 		}
+		g.deallocateRegion()
 		g.plCache.deallocate()
 		g.eqCache.deallocate()
 		g.browserCache.deallocate()

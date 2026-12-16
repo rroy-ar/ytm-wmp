@@ -1296,6 +1296,8 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `43841bf` feat(designlint): enforce the documented design decisions
+- `4b0f19a` fix(skinview): never create a placeholder texture from Sprite
 - `c39667e` feat(winshape): shape the X11 window so cut-away areas click through
 - `9dbc5e0` feat(ui): cut the rack to the skin's region.txt outline
 - `6ab2e08` feat(ui): borderless window dragged by the skin title bars

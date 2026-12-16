@@ -53,6 +53,7 @@ type Skin struct {
 	sheets        map[string]image.Image
 	playlistStyle PlaylistStyle
 	visColors     [24]color.RGBA
+	regions       [numRegions]*image.Alpha
 	warnings      []string
 }
 
@@ -313,7 +314,7 @@ func readZipReader(zr *zip.Reader) (map[string][]byte, error) {
 }
 
 func isSupportedAsset(name string) bool {
-	return strings.HasSuffix(name, ".bmp") || name == "pledit.txt" || name == "viscolor.txt"
+	return strings.HasSuffix(name, ".bmp") || name == "pledit.txt" || name == "viscolor.txt" || name == regionAsset
 }
 
 // normalizeName turns a ZIP or filesystem path into a lowercased basename.
@@ -355,6 +356,10 @@ func (b *assetBuffer) add(name string, data []byte) error {
 		return fmt.Errorf("skin contains more than %d BMP assets", maxAssets)
 	}
 	if _, exists := b.assets[name]; exists {
+		if name == regionAsset {
+			// Purely cosmetic: a stray second copy must not reject the skin.
+			return nil
+		}
 		return fmt.Errorf("duplicate skin asset %q", name)
 	}
 	if b.bytes+len(data) > maxSkinBytes {
@@ -381,6 +386,7 @@ func decode(assets map[string][]byte) (*Skin, error) {
 		playlistStyle: parsePleditTxt(assets["pledit.txt"]),
 		visColors:     parseViscolorTxt(assets["viscolor.txt"]),
 	}
+	s.regions, s.warnings = parseRegionTxt(assets[regionAsset])
 	totalPixels := 0
 	for _, name := range names {
 		if !strings.HasSuffix(name, ".bmp") {

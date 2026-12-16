@@ -23,6 +23,9 @@ func FuzzSkinOpen(f *testing.F) {
 		if w, err := zw.Create("pledit.txt"); err == nil {
 			_, _ = w.Write([]byte("[Text]\nNormal=#00FF00\n"))
 		}
+		if w, err := zw.Create("region.txt"); err == nil {
+			_, _ = w.Write([]byte("[Normal]\nNumPoints=3\nPointList=0,0 9,0 0,9\n"))
+		}
 		_ = zw.Close()
 		f.Add(zipBuf.Bytes())
 	}
@@ -41,6 +44,7 @@ func FuzzSkinOpen(f *testing.F) {
 		_ = s.Warnings()
 		_ = s.PlaylistStyle()
 		_ = s.VisColors()
+		_ = s.RegionMask(RegionMain)
 		_, _, _ = s.Lookup(MainBackground)
 	})
 }

@@ -25,6 +25,8 @@ const (
 	maxShapeRects = 30000
 )
 
+var xgbLoggerOnce sync.Once
+
 // Shaper applies masks to this process's window from its own goroutine and X
 // connection. It stays disconnected until the first mask arrives, so
 // rectangular skins cost nothing.
@@ -78,12 +80,20 @@ func (s *Shaper) run() error {
 		}
 	}
 
-	xgb.Logger = log.New(io.Discard, "", 0)
+	xgbLoggerOnce.Do(func() {
+		xgb.Logger = log.New(io.Discard, "", 0)
+	})
 	conn, err := xgb.NewConn()
 	if err != nil {
 		return fmt.Errorf("connecting to X server: %w", err)
 	}
-	defer conn.Close()
+	var watchDone chan struct{}
+	defer func() {
+		conn.Close()
+		if watchDone != nil {
+			<-watchDone
+		}
+	}()
 	if err := shape.Init(conn); err != nil {
 		return fmt.Errorf("SHAPE extension: %w", err)
 	}
@@ -104,7 +114,11 @@ func (s *Shaper) run() error {
 	size := image.Pt(int(geom.Width), int(geom.Height))
 
 	sizes := make(chan image.Point)
-	go watchSize(conn, win, sizes, s.done)
+	watchDone = make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		watchSize(conn, win, sizes, s.done)
+	}()
 
 	for {
 		if err := apply(conn, win, mask, size); err != nil {

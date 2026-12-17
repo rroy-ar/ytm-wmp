@@ -54,6 +54,8 @@ func (g *Game) Update() error {
 		s.Play()
 	}
 	ebiten.SetWindowMousePassthrough(true) // want rejected-api
+	ebiten.SetCursorShape(1)               // want rejected-api
+	ebiten.SetCursorMode(1)                // want rejected-api
 	return nil
 }
 

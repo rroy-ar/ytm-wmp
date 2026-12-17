@@ -21,10 +21,10 @@ Guidelines for coding agents working in `ytm-wmp`.
 | `internal/m3u/` | `#EXTM3U` import/export of YouTube URLs and video IDs |
 | `internal/mpris/` | Pure-Go Linux MPRIS2 D-Bus server (`org.mpris.MediaPlayer2`) translating desktop media keys/controls and emitting `PropertiesChanged` / `Seeked` signals |
 | `internal/discord/` | Stdlib-only Discord Rich Presence client over the desktop app's local IPC socket; mirrors `playback.Snapshot` (opt-in via Settings or `-discord`) |
-| `internal/winshape/` | X11 SHAPE outline for the borderless OS window (stdlib + `jezek/xgb`; no-op on other platforms) |
+| `internal/winshape/` | X11 SHAPE outline for the borderless OS window and skin mouse cursors via RENDER (stdlib + `jezek/xgb`; no-op on other platforms) |
 | `internal/audio/` | `ffmpeg` `f32le` 48 kHz stereo PCM `Source` (`Opener`), `Chain`/`Preroll` gapless splicing and crossfade, 10-band biquad `EQReader`, `VisTapReader`/FFT, and `ebiten/v2/audio` sink (`EbitenSink`) |
 | `internal/playback/` | Headless actor `Controller`, explicit state transition table, queue (history, shuffle bag, repeat), seek-by-reopen, prefetch, gapless preload/advance, radio autoplay, and error taxonomy |
-| `internal/skin/` | Pure-Go `.wsz`/`.zip`/directory skin loader, security/size caps, `skin.xml` modern-skin rejection, alpha fix, `pledit.txt`/`viscolor.txt`, `region.txt` masks, and canonical sprite table |
+| `internal/skin/` | Pure-Go `.wsz`/`.zip`/directory skin loader, security/size caps, `skin.xml` modern-skin rejection, alpha fix, `pledit.txt`/`viscolor.txt`, `region.txt` masks, `.cur` cursors, and canonical sprite table |
 | `internal/ui/` | Ebitengine `Game`, immediate-mode hit testing (`Pointer`), docked rack (Main/EQ/Playlist/Browser/Settings, WindowShade, visualizer, toasts), debug overlay |
 | `internal/ui/skinview/` | One-time GPU sheet upload (`ebiten.NewImageFromImage`) and `SubImage` cache with magenta placeholders |
 | `assets/dev-skin/` | Original classic-dimension BMPs embedded via `assets/devskin.go` (`DevSkinFS`) when `-skin` is omitted |
@@ -56,7 +56,7 @@ Guidelines for coding agents working in `ytm-wmp`.
 ## Documentation
 
 - [`docs/plan/winamp-ytm-player.md`](docs/plan/winamp-ytm-player.md) is the **single source of truth** for architecture, design decisions, phase status, and upcoming work.
-- [`docs/adr/`](docs/adr/) records key architectural decisions (`0001-audio-backend.md`, `0002-single-window-model.md`, `0003-playback-actor-and-catalog-split.md`, `0004-gapless-playback.md`, `0005-borderless-shaped-window.md`).
+- [`docs/adr/`](docs/adr/) records key architectural decisions (`0001-audio-backend.md`, `0002-single-window-model.md`, `0003-playback-actor-and-catalog-split.md`, `0004-gapless-playback.md`, `0005-borderless-shaped-window.md`, `0006-native-skin-cursors.md`).
 - [`README.md`](README.md) is the **public-facing** project README (features, screenshots, quick start, CLI flags, controls, architecture diagrams, roadmap). Keep internal phase logs and dev checklists in `docs/plan/winamp-ytm-player.md`, not in `README.md`.
 
 ## Workflow Expectations

@@ -377,6 +377,7 @@ Architectural Decision Records live in [`docs/adr/`](docs/adr/). Summary of the 
 | **Concurrency & Catalog Split** ([ADR 0003](docs/adr/0003-playback-actor-and-catalog-split.md)) | Single playback actor + separate `catalog` and `ytdlp` packages | Eliminates scattered locks and deadlocks during audio teardown. Isolates YouTube signature/format churn (`yt-dlp -g`) from fast catalog browsing (InnerTube `WEB_REMIX`). |
 | **Gapless Playback** ([ADR 0004](docs/adr/0004-gapless-playback.md)) | Splice consecutive `ffmpeg` sources under a single running player | Keeps the device, EQ filters, and visualizer running across tracks; the UI switches tracks when the splice is actually heard, not when it is buffered. |
 | **Window Shape** ([ADR 0005](docs/adr/0005-borderless-shaped-window.md)) | Borderless window cut with the X11 SHAPE extension | Matches Winamp's `SetWindowRgn`: cut-away areas show and click through to the window behind without needing a compositor. |
+| **Skin Cursors** ([ADR 0006](docs/adr/0006-native-skin-cursors.md)) | `.cur` files set as native X11 cursors | Ebitengine has no custom cursors, and one drawn in the canvas would lag and force constant redraws. |
 | **Skin Parser** | Pure-Go `internal/skin` with zero GPU imports | Allows fast offline unit tests and `FuzzSkinOpen` fuzzing over untrusted `.wsz` archives with strict byte, pixel, and ZIP-entry caps. |
 | **UI Architecture** | Immediate-mode hit testing (`Pointer`) | Classic Winamp chrome consists of fixed sprite rects with a handful of states; a retained UI framework would add complexity without benefit. |
 | **Persistence** | Versioned JSON (`config.json`, `eq.json`) with atomic temp-file rename + 500 ms debounce | Config and queue metadata are small; SQLite is unnecessary. Signed stream URLs are never persisted to disk. |
@@ -416,7 +417,7 @@ packaging/
 └── install.sh             # User/system install & uninstall script
 Makefile                   # build, test, check, install, uninstall targets
 docs/
-├── adr/                   # Architecture Decision Records (0001–0005)
+├── adr/                   # Architecture Decision Records (0001–0006)
 └── plan/                  # Detailed design & execution plan
 ```
 
@@ -427,6 +428,7 @@ docs/
 ### Ready Today
 - Full classic Winamp 2.x `.wsz` skin rendering (Main, Equalizer, Playlist, WindowShade, `1X`–`2X` scaling, hot-reload).
 - Borderless window with `region.txt` outlines for irregularly shaped skins (clicks pass through the cut-away areas on X11).
+- The skin's own `.cur` mouse cursors on X11 and XWayland (static only; animated ones fall back to the system cursor).
 - Pure-Go YouTube Music InnerTube catalog (Songs, Playlists, Albums, Artists, Up Next Radio) + `yt-dlp` fallback.
 - Gapless track transitions with an optional crossfade.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.
@@ -435,7 +437,6 @@ docs/
 - Multi-track queue with shuffle bag, repeat modes, history, M3U import/export, and atomic `config.json` persistence.
 
 ### Planned
-- [ ] Custom `.cur` cursor support.
 - [ ] MilkDrop visualizer support.
 
 ### Explicit Non-Goals

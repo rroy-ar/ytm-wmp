@@ -66,7 +66,7 @@ var allRules = []*rule{
 	{
 		name:    "rejected-api",
 		summary: "APIs and options that a decision record rejected stay unused",
-		doc:     "docs/adr/ 0001, 0004, 0005; " + planDoc + " section 7.1",
+		doc:     "docs/adr/ 0001, 0004, 0005, 0006; " + planDoc + " section 7.1",
 		check:   checkRejectedAPI,
 	},
 	{
@@ -156,6 +156,8 @@ var thirdParty = map[string][]string{
 // rejectedAPI maps a types.Func full name to why it was rejected.
 var rejectedAPI = map[string]string{
 	ebitenPath + ".SetWindowMousePassthrough":               "toggling mouse passthrough races with fast clicks; internal/winshape shapes the window instead (ADR 0005)",
+	ebitenPath + ".SetCursorShape":                          "replaces the skin's cursor; internal/winshape sets the window's cursor (ADR 0006)",
+	ebitenPath + ".SetCursorMode":                           "replaces the skin's cursor; internal/winshape sets the window's cursor (ADR 0006)",
 	"(*" + ebitenAudioPath + ".Player).Close":               "deprecated; tear down with PauseAndStopReading (ADR 0001)",
 	"(*" + ebitenAudioPath + ".Player).SetPosition":         "panics on the ffmpeg pipe; seek by opening a new source (ADR 0001)",
 	"(*" + ebitenAudioPath + ".Player).Rewind":              "panics on the ffmpeg pipe; seek by opening a new source (ADR 0001)",

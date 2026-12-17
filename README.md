@@ -428,7 +428,7 @@ docs/
 ### Ready Today
 - Full classic Winamp 2.x `.wsz` skin rendering (Main, Equalizer, Playlist, WindowShade, `1X`–`2X` scaling, hot-reload).
 - Borderless window with `region.txt` outlines for irregularly shaped skins (clicks pass through the cut-away areas on X11).
-- The skin's own `.cur` mouse cursors on X11 and XWayland (static only; animated ones fall back to the system cursor).
+- The skin's own `.cur` mouse cursors on X11 and XWayland, including animated ones.
 - Pure-Go YouTube Music InnerTube catalog (Songs, Playlists, Albums, Artists, Up Next Radio) + `yt-dlp` fallback.
 - Gapless track transitions with an optional crossfade.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.

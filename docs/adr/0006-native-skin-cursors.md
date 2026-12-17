@@ -16,21 +16,23 @@ connection, and X11 lets any client set the cursor of any window.
 
 ## Decision
 
-- **`internal/skin` decodes the files** into an image and a hotspot per area.
+- **`internal/skin` decodes the files** into frames with an image, a hotspot,
+  and a delay. Animated ones are ANI data (RIFF) under the same `.cur` names.
   `x/image/bmp` cannot read them, as they have no file header and end in a 1-bit
   mask. A missing or damaged cursor falls back to the plain cursor of its window,
   then to the system cursor, and never rejects the skin.
 - **`internal/ui` picks the area** in `Update()` from the pointer's hit test and
   reports changes only. A held button keeps its cursor until release.
 - **`internal/winshape` sets the cursor** through the RENDER extension, which
-  keeps colors and alpha. It connects only once a skin with cursors is used, and
+  keeps colors and alpha, and hands it all frames of an animation
+  (`CreateAnimCursor`). It connects only once a skin with cursors is used, and
   works with and without `-borderless`.
 - **Ebitengine's cursor stays untouched.** `SetCursorShape` and `SetCursorMode`
   would replace ours, so designlint rejects them.
 
 ## Consequences
 
-- The X server moves the pointer: no redraws, no lag, and no clipping at the
+- The X server moves and animates the pointer: no redraws, no lag, and no clipping at the
   window edge or a `region.txt` outline.
 - On Wayland this relies on XWayland, which Ebitengine needs anyway. A native
   Wayland backend would need cursor images from Ebitengine itself.
@@ -38,7 +40,7 @@ connection, and X11 lets any client set the cursor of any window.
 - Cursors stay at their own size when the window is scaled.
 - Pixels that invert the screen on Windows keep their own color instead, as an
   alpha image cannot invert.
-- Animated cursors (`.ani`, or RIFF data in a `.cur`) are skipped with a warning.
+- Files named `.ani` are ignored, as classic skins only use the `.cur` names.
 
 ## Alternatives considered
 

@@ -1137,12 +1137,11 @@ writes, schema migration.
   toggle (`1X` <-> `2X`, also `Ctrl+D`). `region.txt` polygons are
   rasterized in `internal/skin`, masked and hit-tested in `internal/ui`, and
   applied to a borderless window by `internal/winshape` (ADR 0005).
-- **6D Cursors (Complete):** `.cur` files are decoded in `internal/skin`, chosen
+- **6D Cursors (Complete):** still and animated `.cur` files are decoded in `internal/skin`, chosen
   by pointer area in `internal/ui`, and set as native X11 cursors by
   `internal/winshape` (ADR 0006). Checked against a virtual X server with
   `YTM_LIVE=1 xvfb-run -a go test -run TestLiveCursor ./internal/winshape`.
-- 6D remaining: skin browser and skin folder scanning; animated `.ani` cursors
-  if a skin needs them.
+- 6D remaining: skin browser and skin folder scanning.
 - **6E Gapless/MPRIS/media keys (Complete):** implemented Linux MPRIS2 D-Bus
   integration in `internal/mpris` (`org.mpris.MediaPlayer2.ytm_wmp` +
   `.instance<pid>` fallback) backed by `playback.Controller.Subscribe()` and
@@ -1319,6 +1318,7 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `488e4c2` feat(skin): play animated cursors
 - `5660d33` feat(ui): show the skin's mouse cursors
 - `576b7ae` feat(winshape): set mouse cursors from an image on X11
 - `93c949c` feat(skin): decode the classic .cur cursors

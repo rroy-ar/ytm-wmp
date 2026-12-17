@@ -58,6 +58,7 @@ https://github.com/user-attachments/assets/2e086a2c-362f-47a4-88af-98e7b9c72803
 
 ### Player UX & Persistence
 - **Linux MPRIS2 D-Bus integration (`org.mpris.MediaPlayer2.ytm_wmp`)**: works out of the box with desktop media keys, `playerctl`, GNOME/KDE/Waybar widgets, lock-screen controls, track metadata/artwork, seeking, shuffle, repeat, volume, and `OpenUri`.
+- **Discord Rich Presence (`-discord`)**: shows the playing track on your Discord profile with artist, artwork, a progress bar, and an "Open in YouTube Music" button. Off by default; needs the Discord desktop app, which can be started or restarted at any time.
 - **Versioned, atomic `config.json` persistence**: restores skin, volume, balance, queue, window visibility/shade states, scale, audio buffer size, crossfade, artwork cache limits, tool paths, and last search on startup.
 - **In-app Settings panel (`SET` / `F2`)** for configuring skin, scale, audio buffer, crossfade, artwork cache stats/pruning, and custom `yt-dlp`/`ffmpeg` binary paths.
 - **Actionable dependency & error toasts** — if `yt-dlp` or `ffmpeg` is missing from `PATH`, the player still opens and lets you point to custom binary paths directly in Settings.
@@ -174,6 +175,7 @@ go run ./cmd/ytm-wmp -autoplay=false -debug
 | `-autoplay` | `true` | Automatically queue YouTube Music Up Next radio tracks when the queue ends |
 | `-borderless` | `true` | Hide the OS title bar and drag the window by the skin's title bars; `false` also turns off `region.txt` outlines |
 | `-mpris` | `true` | Enable Linux MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.ytm_wmp`) |
+| `-discord` | `false` | Show the playing track on your Discord profile (needs the Discord desktop app) |
 | `-version` | `false` | Print version and exit |
 | `-debug` | `false` | Enable verbose debug logging |
 
@@ -253,6 +255,7 @@ flowchart TD
     Store["internal/store (Versioned Atomic config.json)"]
     M3U["internal/m3u (EXTM3U Import / Export)"]
     MPRIS["internal/mpris (Linux MPRIS2 D-Bus Server)"]
+    Discord["internal/discord (Discord Rich Presence)"]
     Deps["internal/deps (yt-dlp / ffmpeg Discovery)"]
     Model["internal/model (Track, StreamInfo, YouTube ID Helpers)"]
 
@@ -264,6 +267,7 @@ flowchart TD
     Main --> Store
     Main --> M3U
     Main --> MPRIS
+    Main --> Discord
     Main --> Deps
     Main --> Skin
 
@@ -290,6 +294,8 @@ flowchart TD
     M3U --> Model
     MPRIS --> Playback
     MPRIS --> Model
+    Discord --> Playback
+    Discord --> Model
 ```
 
 ### Runtime, Concurrency & Audio Pipeline
@@ -398,6 +404,7 @@ internal/
 ├── store/                 # Versioned atomic config.json persistence, migration, debounced saver
 ├── m3u/                   # #EXTM3U playlist parser and formatter
 ├── mpris/                 # Linux MPRIS2 D-Bus media controls & metadata server
+├── discord/               # Discord Rich Presence over the desktop app's local socket
 └── ui/                    # Ebitengine Game loop, immediate-mode input, docked panels & toasts
     └── skinview/          # One-time GPU sheet upload and SubImage / glyph / slider caches
 assets/
@@ -424,6 +431,7 @@ docs/
 - Gapless track transitions with an optional crossfade.
 - Live 10-band biquad EQ DSP and `viscolor.txt` Spectrum / Oscilloscope visualizer.
 - Linux MPRIS2 D-Bus media controls (media keys, `playerctl`, desktop widgets, metadata, seeking, volume, shuffle/repeat).
+- Opt-in Discord Rich Presence (title, artist, artwork, progress bar).
 - Multi-track queue with shuffle bag, repeat modes, history, M3U import/export, and atomic `config.json` persistence.
 
 ### Planned

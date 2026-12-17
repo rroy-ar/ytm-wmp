@@ -3,12 +3,12 @@
 Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C (shade mode, double-size `D` button,
-and `region.txt` masks in a borderless window), and 6E (Linux MPRIS2 D-Bus media controls and gapless playback) are complete, and
+and `region.txt` masks in a borderless window), 6E (Linux MPRIS2 D-Bus media controls and gapless playback), and 6F (Discord Rich Presence) are complete, and
 `v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; the remaining optional Phase 6 chunk (6D) and remaining Phase 7 hardening (20-skin `.wsz` corpus
 smoke check, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
-Last updated: 2026-12-16.
+Last updated: 2026-12-17.
 
 ## 1. Where the project is today
 
@@ -26,7 +26,7 @@ cost to ~20 ns (0 allocs), and decomposed every large file (`game.go`,
 Implemented and covered by tests:
 
 - `cmd/ytm-wmp` is wiring only: `-url`, `-skin`, `-catalog`, `-query`,
-  `-playlist`, `-autoplay`, `-mpris`, `-version`, `-debug`, dependency checks (`deps.CheckPath`),
+  `-playlist`, `-autoplay`, `-mpris`, `-discord`, `-version`, `-debug`, dependency checks (`deps.CheckPath`),
   `config.json` cold-start restore (with `playback.WithInitialState` and `audio.NewDynamicOpener`),
   signal handling, 15s `-playlist` timeout, skin/catalog/artwork wiring, and `ebiten.RunGame`.
 - `cmd/ytmctl` provides a debug CLI for `search`, `track`, `playlist`, `radio`,
@@ -86,6 +86,14 @@ Implemented and covered by tests:
   properties, writable `LoopStatus`/`Shuffle`/`Volume`, and `PropertiesChanged`
   / `Seeked` signals (`-mpris`, enabled by default, degrading gracefully when
   no session bus is available).
+- `internal/discord` mirrors the playing track to Discord Rich Presence through
+  the desktop client's local IPC socket (stdlib only, `-discord`, off by default
+  because it publishes listening activity). Like `internal/mpris` it only reads
+  `Controller.Subscribe()`/`Snapshot()`. It sends on track, seek and play/pause
+  changes at most every 4 s (Discord allows 5 updates per 20 s), keeps the old
+  track while the next one resolves, clears the presence when playback is not
+  running, and looks for a Discord client every 15 s while there is something
+  to show.
 - `internal/ui` implements the docked/stacked Winamp rack (`Main 275x116`,
   toggleable `EQ 275x116`, toggleable `Playlist/Browser 275x232`) with discrete
   OS window resizes on `EQ`/`PL`/shade/scale changes, WindowShade `14px`
@@ -231,6 +239,7 @@ internal/store/              versioned atomic config.json, TrackRef queue, debou
 internal/m3u/                #EXTM3U parser and formatter for YouTube URLs/IDs
 internal/winshape/           X11 SHAPE outline for the borderless window (no-op elsewhere)
 internal/mpris/              pure-Go Linux MPRIS2 D-Bus server (org.mpris.MediaPlayer2)
+internal/discord/            Discord Rich Presence client (local IPC socket, opt-in)
 assets/dev-skin/             original loose BMPs; no copyrighted skins
 tools/designlint/            stdlib-only linter for the design decisions in this plan and the ADRs
 docs/adr/                    short decision records (0001-0005)
@@ -1132,6 +1141,8 @@ writes, schema migration.
   `audio.Chain` (ADR 0004), and natural track ends now play out the buffer.
   Settings has a 0-12 s crossfade that skips trailing
   silence (`audio/crossfade.go`).
+- **6F Discord Rich Presence (Complete):** `internal/discord`, wired into
+  `cmd/ytm-wmp` behind `-discord` (default `false`).
 
 Each chunk must have a visible/audible demo and not regress v1.
 
@@ -1296,6 +1307,8 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `01219c6` feat(cmd): wire Discord Rich Presence behind -discord
+- `dc21e39` feat(discord): add a Rich Presence client for the playing track
 - `43841bf` feat(designlint): enforce the documented design decisions
 - `4b0f19a` fix(skinview): never create a placeholder texture from Sprite
 - `c39667e` feat(winshape): shape the X11 window so cut-away areas click through

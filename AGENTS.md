@@ -6,7 +6,7 @@ Guidelines for coding agents working in `ytm-wmp`.
 
 | Path | Responsibility |
 |------|----------------|
-| `cmd/ytm-wmp/` | Desktop player entrypoint: flags (`-url`, `-skin`, `-catalog`, `-query`, `-playlist`, `-autoplay`, `-mpris`, `-borderless`, `-version`, `-debug`), `deps.CheckPath`, wiring, signal handling, `ebiten.RunGame` |
+| `cmd/ytm-wmp/` | Desktop player entrypoint: flags (`-url`, `-skin`, `-catalog`, `-query`, `-playlist`, `-autoplay`, `-mpris`, `-discord`, `-borderless`, `-version`, `-debug`), `deps.CheckPath`, wiring, signal handling, `ebiten.RunGame` |
 | `cmd/ytmctl/` | Terminal debug CLI for `search`, `track`, `playlist`, `radio`, and `artwork` with `-catalog ytmusic\|ytdlp` |
 | `internal/model/` | Shared domain types (`Track`, `StreamInfo`) and YouTube ID helpers (`VideoID`, `IsVideoID`, `NormalizeTrackID`, `DefaultThumbnailURL`) |
 | `internal/deps/` | Startup discovery and version checks for `yt-dlp` and `ffmpeg` |
@@ -20,6 +20,7 @@ Guidelines for coding agents working in `ytm-wmp`.
 | `internal/store/` | Versioned `config.json` schema/migration, `TrackRef` queue persistence, debounced saver, and `AtomicWriteFile` |
 | `internal/m3u/` | `#EXTM3U` import/export of YouTube URLs and video IDs |
 | `internal/mpris/` | Pure-Go Linux MPRIS2 D-Bus server (`org.mpris.MediaPlayer2`) translating desktop media keys/controls and emitting `PropertiesChanged` / `Seeked` signals |
+| `internal/discord/` | Stdlib-only Discord Rich Presence client over the desktop app's local IPC socket; mirrors `playback.Snapshot` (opt-in via `-discord`) |
 | `internal/winshape/` | X11 SHAPE outline for the borderless OS window (stdlib + `jezek/xgb`; no-op on other platforms) |
 | `internal/audio/` | `ffmpeg` `f32le` 48 kHz stereo PCM `Source` (`Opener`), `Chain`/`Preroll` gapless splicing and crossfade, 10-band biquad `EQReader`, `VisTapReader`/FFT, and `ebiten/v2/audio` sink (`EbitenSink`) |
 | `internal/playback/` | Headless actor `Controller`, explicit state transition table, queue (history, shuffle bag, repeat), seek-by-reopen, prefetch, gapless preload/advance, radio autoplay, and error taxonomy |

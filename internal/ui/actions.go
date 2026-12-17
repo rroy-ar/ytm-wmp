@@ -134,6 +134,9 @@ func (g *Game) dispatchAction(a uiAction) {
 
 func (g *Game) onClick(id string) {
 	defer g.markDirty(dirtyAll)
+	if g.onContextMenuClick(id) {
+		return
+	}
 	if g.onToastClick(id) {
 		return
 	}
@@ -153,6 +156,10 @@ func (g *Game) onClick(id string) {
 }
 
 func (g *Game) handleKeys() {
+	if g.ctxMenu.open && inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		g.closeContextMenu()
+		return
+	}
 	if g.handleSettingsKeys() {
 		return
 	}
@@ -297,14 +304,4 @@ func (g *Game) updatePanelFocus(pt image.Point) {
 	default:
 		g.focusedPanel = panelMain
 	}
-}
-
-// onMainRightClick opens the skin picker, as the main window's skin button
-// does, when pt lies on the main window. It reports whether it did.
-func (g *Game) onMainRightClick(pt image.Point) bool {
-	if g.pointer.Pressed() || !pt.In(image.Rect(0, 0, MainWindowWidth, g.mainHeight())) {
-		return false
-	}
-	g.dispatchAction(actionOpenSkinPicker)
-	return true
 }

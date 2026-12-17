@@ -356,6 +356,7 @@ type Game struct {
 	visState
 	settingsState
 	toastState
+	ctxMenu ctxMenuState
 	ttfCache
 
 	wg        sync.WaitGroup
@@ -557,11 +558,48 @@ func (g *Game) Update() error {
 	cursorX, cursorY := ebiten.CursorPosition()
 	mousePressed := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft)
 	cursorX, cursorY, mousePressed = g.filterRegionPointer(cursorX, cursorY, mousePressed)
+	cursorX, cursorY, mousePressed = g.filterContextMenuPointer(cursorX, cursorY, mousePressed)
 	wasMousePressed := g.pointer.Pressed()
 	justPressed := mousePressed && !wasMousePressed
 	if g.windowStatePoller != nil && (g.tick == 1 || g.tick%6 == 1 || justPressed) {
 		g.windowFocused, g.windowMinimized = g.windowStatePoller()
 	}
+	rightPressed := inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight)
+	if rightPressed && g.onContextMenuRightClick(image.Pt(cursorX, cursorY)) {
+		rightPressed = false
+	}
+	if g.ctxMenu.open {
+		g.updateContextMenuPointer(cursorX, cursorY, mousePressed)
+	} else {
+		g.updatePanelPointer(now, cursorX, cursorY, mousePressed, wasMousePressed, justPressed, rightPressed)
+	}
+
+	g.updateTextIME()
+	g.handleKeys()
+	marqueeDiv := uint64(marqueeStepFrames)
+	if !g.windowFocused {
+		marqueeDiv = marqueeStepFrames * 2
+	}
+	if !g.windowMinimized && !g.mainShaded() && g.tick%marqueeDiv == 0 {
+		g.marqueeStep++
+	}
+	g.stepVisualizer(g.snap.State == playback.StatePlaying)
+	g.maybeSaveEQ()
+	g.maybeSaveConfig()
+
+	if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
+		g.toggleDebug()
+	}
+	g.syncRegion()
+	g.syncCursor()
+	g.syncUIDigest(now)
+	return nil
+}
+
+// updatePanelPointer routes the mouse to the panels: focus, window drag,
+// sliders, list drags, and widget clicks. rightPressed is a right-button press
+// the context menu did not take.
+func (g *Game) updatePanelPointer(now time.Time, cursorX, cursorY int, mousePressed, wasMousePressed, justPressed, rightPressed bool) {
 	plTop := g.plTop()
 	if justPressed {
 		pt := image.Pt(cursorX, cursorY)
@@ -576,16 +614,13 @@ func (g *Game) Update() error {
 			g.modal = modalNone
 		}
 	}
-	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
-		g.onMainRightClick(image.Pt(cursorX, cursorY))
-	}
 	if !g.artModalOpen() && !g.inSettings() && g.inBrowser() && g.showPL() && !g.plShaded() {
 		pt := image.Pt(cursorX, cursorY)
 		if len(g.detailStack) == 0 && g.activeTab != browserTabQueue &&
-			(inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonMiddle) || inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight)) &&
+			(inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonMiddle) || rightPressed) &&
 			pt.In(offsetRect(SearchInputBounds, plTop)) {
 			g.pasteSearch()
-		} else if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) && pt.In(offsetRect(ResultListBounds, plTop)) {
+		} else if rightPressed && pt.In(offsetRect(ResultListBounds, plTop)) {
 			rowIdx := (cursorY - (ResultListBounds.Min.Y + plTop)) / ResultRowHeight
 			if rowIdx >= 0 && rowIdx < len(resultRowWidgets) {
 				g.onBrowserRowRightClick(rowIdx)
@@ -635,27 +670,6 @@ func (g *Game) Update() error {
 	} else if !mousePressed && wasMousePressed && g.plMenu != plMenuNone {
 		g.plMenu = plMenuNone
 	}
-
-	g.updateTextIME()
-	g.handleKeys()
-	marqueeDiv := uint64(marqueeStepFrames)
-	if !g.windowFocused {
-		marqueeDiv = marqueeStepFrames * 2
-	}
-	if !g.windowMinimized && !g.mainShaded() && g.tick%marqueeDiv == 0 {
-		g.marqueeStep++
-	}
-	g.stepVisualizer(g.snap.State == playback.StatePlaying)
-	g.maybeSaveEQ()
-	g.maybeSaveConfig()
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
-		g.toggleDebug()
-	}
-	g.syncRegion()
-	g.syncCursor()
-	g.syncUIDigest(now)
-	return nil
 }
 
 // Draw renders the main window, optional EQ window, and Playlist/Browser panel.
@@ -703,6 +717,9 @@ func (g *Game) Draw(screen *ebiten.Image) {
 
 	if _, ok := g.activeToast(); ok {
 		g.drawToast(screen)
+	}
+	if g.ctxMenu.open {
+		g.drawContextMenu(screen)
 	}
 	if g.debug {
 		g.drawDebug(screen)

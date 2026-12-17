@@ -176,6 +176,8 @@ type uiDigest struct {
 	toastMsg    string
 	toastKind   toastKind
 	toastAction string
+	ctxMenuOpen bool
+	ctxMenuAt   image.Point
 	debug       bool
 	debugTick   uint64
 	debugCur    image.Point
@@ -224,7 +226,8 @@ func panelBitForWidget(id string) dirtyBits {
 		strings.HasPrefix(id, "search."), strings.HasPrefix(id, "detail."),
 		strings.HasPrefix(id, "queue."), strings.HasPrefix(id, "art."):
 		return dirtyBrowser
-	case id == WidgetToastAction || id == WidgetToastBody || id == WidgetToastDismiss:
+	case id == WidgetToastAction || id == WidgetToastBody || id == WidgetToastDismiss,
+		strings.HasPrefix(id, "ctxmenu."):
 		return dirtyCompositor
 	default:
 		return dirtyMain
@@ -233,7 +236,7 @@ func panelBitForWidget(id string) dirtyBits {
 
 func (g *Game) currentDrawStamp(screen *ebiten.Image, bounds image.Rectangle) drawStamp {
 	hot := ""
-	if g.debug || g.plMenu != plMenuNone {
+	if g.debug || g.plMenu != plMenuNone || g.ctxMenu.open {
 		hot = g.pointer.Hot()
 	}
 	return drawStamp{
@@ -515,6 +518,8 @@ func (g *Game) syncUIDigest(now time.Time) {
 	} else {
 		updateField(&d.toastActive, false, &bits, dirtyCompositor)
 	}
+	updateField(&d.ctxMenuOpen, g.ctxMenu.open, &bits, dirtyCompositor)
+	updateField(&d.ctxMenuAt, g.ctxMenu.at, &bits, dirtyCompositor)
 	updateField(&d.debug, g.debug, &bits, dirtyCompositor)
 	if g.debug {
 		updateField(&d.debugTick, g.tick/6, &bits, dirtyCompositor)

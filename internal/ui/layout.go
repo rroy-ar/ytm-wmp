@@ -119,6 +119,8 @@ const (
 
 	WidgetToastBody    = "toast.body"
 	WidgetToastDismiss = "toast.dismiss"
+	WidgetCtxMenuSkin  = "ctxmenu.skin"
+	WidgetCtxMenuExit  = "ctxmenu.exit"
 	WidgetToastAction  = "toast.action"
 
 	WidgetSettingsSkinPick     = "settings.skin.pick"

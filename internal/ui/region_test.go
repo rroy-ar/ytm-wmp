@@ -118,3 +118,42 @@ func TestRegionHidesPointerOverCutAwayAreas(t *testing.T) {
 		t.Error("a drag that began on the skin should survive crossing a cut-away area")
 	}
 }
+
+func TestRegionKeepsOverlaysVisible(t *testing.T) {
+	var shapes []*image.Alpha
+	g := NewGame(context.Background(), regionTestSkin(t), newFakeController(), &fakeAudioLifecycle{},
+		WithWindowShaper(func(m *image.Alpha) { shapes = append(shapes, m) }))
+	defer g.Close()
+	g.toasts = nil
+	if g.showPL() {
+		g.dispatchAction(actionTogglePL) // the toast then sits over the main window
+	}
+	g.syncRegion()
+
+	g.pushToast(toastInfo, "hello", 0)
+	g.syncRegion()
+	box, _, _, _ := g.toastLayout(g.toasts[0])
+	if g.canvasHeight() != g.mainHeight() || box.Min.X >= 10 {
+		t.Fatalf("toast %v does not cross the cut-away column", box)
+	}
+	if pt := box.Min; g.outsideRegion(pt) || shapes[len(shapes)-1].AlphaAt(pt.X, pt.Y).A == 0 {
+		t.Error("toast cut by the region")
+	}
+	g.dismissActiveToast()
+	g.syncRegion()
+	if !g.outsideRegion(box.Min) {
+		t.Error("dismissed toast left a hole in the region")
+	}
+
+	g.openContextMenu(image.Pt(0, 50))
+	g.syncRegion()
+	menu, _ := g.contextMenuLayout()
+	if g.outsideRegion(menu.Min) {
+		t.Error("context menu cut by the region")
+	}
+	g.closeContextMenu()
+	g.syncRegion()
+	if !g.outsideRegion(menu.Min) {
+		t.Error("closed context menu left a hole in the region")
+	}
+}

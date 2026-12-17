@@ -21,8 +21,9 @@ func WithWindowShaper(fn func(mask *image.Alpha)) GameOption {
 
 // regionKey holds everything the rack outline depends on.
 type regionKey struct {
-	skin   *skin.Skin
-	panels [3]panelSlot
+	skin     *skin.Skin
+	panels   [3]panelSlot
+	overlays [2]image.Rectangle
 }
 
 type regionState struct {
@@ -35,13 +36,13 @@ type regionState struct {
 	outsidePress bool
 }
 
-// syncRegion rebuilds the rack mask after a skin or panel layout change. It
-// uploads a texture, so it belongs in Update.
+// syncRegion rebuilds the rack mask after a skin, panel layout, or overlay
+// change. It uploads a texture, so it belongs in Update.
 func (g *Game) syncRegion() {
 	if !g.regionsEnabled {
 		return
 	}
-	key := regionKey{skin: g.skin, panels: g.panels}
+	key := regionKey{skin: g.skin, panels: g.panels, overlays: g.overlayRects()}
 	if key == g.regionKey {
 		return
 	}
@@ -49,6 +50,11 @@ func (g *Game) syncRegion() {
 
 	old := g.regionMask
 	g.regionMask = g.buildRegionMask()
+	if g.regionMask != nil {
+		for _, r := range key.overlays {
+			fillMask(g.regionMask, r)
+		}
+	}
 	g.deallocateRegion()
 	if g.regionMask != nil {
 		g.regionTex = ebiten.NewImageFromImage(g.regionMask)
@@ -91,6 +97,29 @@ func (g *Game) buildRegionMask() *image.Alpha {
 		copy(rack.Pix[rack.PixOffset(0, g.eqTop()):], eqMask.Pix)
 	}
 	return rack
+}
+
+// overlayRects lists the popups drawn over the rack: the active toast and the
+// context menu. They may cross a cut-away area, so the mask must keep them.
+func (g *Game) overlayRects() (rects [2]image.Rectangle) {
+	if t, ok := g.activeToast(); ok {
+		rects[0], _, _, _ = g.toastLayout(t)
+	}
+	if g.ctxMenu.open {
+		rects[1], _ = g.contextMenuLayout()
+	}
+	return rects
+}
+
+// fillMask makes r fully visible in mask.
+func fillMask(mask *image.Alpha, r image.Rectangle) {
+	r = r.Intersect(mask.Rect)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := mask.Pix[mask.PixOffset(r.Min.X, y):][:r.Dx()]
+		for i := range row {
+			row[i] = 0xff
+		}
+	}
 }
 
 // outsideRegion reports whether pt lies in a cut-away part of the window.

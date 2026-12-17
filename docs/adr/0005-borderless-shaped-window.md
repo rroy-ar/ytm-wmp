@@ -26,7 +26,9 @@ until now.
 - **`internal/skin` rasterizes the polygons** into one 1x mask per window
   (nonzero winding, union of polygons). Bad sections warn and stay rectangular.
 - **`internal/ui` stacks the masks** like the rack. It erases the cut-away pixels
-  last in `Draw()` and hides the pointer from the widgets there.
+  last in `Draw()` and hides the pointer from the widgets there. Popups drawn
+  over the rack (toasts, the context menu) are added to the mask while open, so
+  the outline never cuts them.
 - **`internal/winshape` applies the mask to the OS window** with the SHAPE
   extension over its own X connection (`github.com/jezek/xgb`, pure Go). It finds
   the window by `_NET_WM_PID`, since Ebitengine does not expose the handle, and

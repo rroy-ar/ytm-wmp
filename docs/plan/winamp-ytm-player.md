@@ -4,7 +4,7 @@ Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C (shade mode, double-size `D` button,
 and `region.txt` masks in a borderless window), 6E (Linux MPRIS2 D-Bus media controls and gapless playback), the `.cur` cursors of 6D, and 6F (Discord Rich Presence) are complete, and
-`v0.1.0` / `v0.1.1` / `v0.2.0` / `v0.3.0` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (skin corpus follow-ups, README troubleshooting/known limitations) remain. This document is
+`v0.1.0` / `v0.1.1` / `v0.2.0` / `v0.3.0` / `v0.3.1` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (skin corpus follow-ups, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
 Last updated: 2026-12-17.
@@ -156,7 +156,7 @@ What is still missing:
 
 - Remaining optional Phase 6 fidelity chunk: skin browser (6D).
 - Remaining Phase 7 hardening: the two skin corpus follow-ups in section 11 and
-  README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, `v0.2.0`, and `v0.3.0` releases, Linux
+  README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, `v0.2.0`, `v0.3.0`, and `v0.3.1` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
 
 Keep the good parts: process cancellation, the stale-URL retry, the PCM pipe,

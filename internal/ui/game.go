@@ -348,6 +348,7 @@ type Game struct {
 
 	panelCacheState
 	regionState
+	cursorState
 
 	browserPanel
 	playlistPanel
@@ -649,6 +650,7 @@ func (g *Game) Update() error {
 		g.toggleDebug()
 	}
 	g.syncRegion()
+	g.syncCursor()
 	g.syncUIDigest(now)
 	return nil
 }

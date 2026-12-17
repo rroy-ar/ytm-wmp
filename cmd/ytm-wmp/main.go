@@ -222,6 +222,9 @@ func run() error {
 		ui.WithBufferApplier(sink.SetBufferSize),
 		ui.WithDiscordSwitch(presence.SetEnabled),
 	}
+	cursor := winshape.NewCursor()
+	defer cursor.Close()
+	gameOpts = append(gameOpts, ui.WithCursorSetter(cursor.Set))
 	if *borderlessFlag {
 		gameOpts = append(gameOpts, ui.WithWindowControls(ui.WindowControls{
 			Position: ebiten.WindowPosition,

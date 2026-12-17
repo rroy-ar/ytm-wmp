@@ -212,6 +212,53 @@ func TestViewSliderFallbacksAndPartialSheets(t *testing.T) {
 		}
 	})
 
+	t.Run("slim 307x5 posbar keeps its background and thumbs", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBMP(t, dir, "main.bmp", 275, 116)
+		writeBMP(t, dir, "posbar.bmp", 307, 5)
+
+		s, err := skin.Open(dir)
+		if err != nil {
+			t.Fatalf("Open = %v", err)
+		}
+		view := New(s)
+
+		for name, want := range map[string]image.Point{
+			skin.MainPositionBackground:    image.Pt(248, 5),
+			skin.MainPositionThumb:         image.Pt(29, 5),
+			skin.MainPositionThumbSelected: image.Pt(29, 5),
+		} {
+			if view.Missing(name) {
+				t.Errorf("%s should load from a 307x5 posbar.bmp", name)
+			}
+			if got := view.Sprite(name).Bounds().Size(); got != want {
+				t.Errorf("%s size = %v, want %v", name, got, want)
+			}
+		}
+	})
+
+	t.Run("omitted needs a sheet that ends before the sprite", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBMP(t, dir, "main.bmp", 275, 116)
+		writeBMP(t, dir, "eqmain.bmp", 275, 163)
+
+		s, err := skin.Open(dir)
+		if err != nil {
+			t.Fatalf("Open = %v", err)
+		}
+		view := New(s)
+
+		if !view.Omitted(skin.EQSliderBackground) || !view.Omitted(skin.EQPresetsButton) {
+			t.Error("275x163 eqmain.bmp should omit the slider strip and presets button")
+		}
+		if view.Omitted(skin.EQWindowBackground) {
+			t.Error("a sprite inside its sheet is not omitted")
+		}
+		if view.Omitted(skin.PlayButton) {
+			t.Error("a sprite whose whole sheet is missing is not omitted")
+		}
+	})
+
 	t.Run("68x419 volume without thumb row", func(t *testing.T) {
 		dir := t.TempDir()
 		writeBMP(t, dir, "main.bmp", 275, 116)

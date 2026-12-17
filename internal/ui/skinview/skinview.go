@@ -74,7 +74,10 @@ func New(s *skin.Skin) *View {
 		}
 		src := def.Src
 		if !src.In(sheet.Bounds()) {
-			if name == skin.MainVolumeBackground || name == skin.MainBalanceBackground {
+			switch name {
+			case skin.MainVolumeBackground, skin.MainBalanceBackground,
+				skin.MainPositionBackground, skin.MainPositionThumb, skin.MainPositionThumbSelected:
+				// Many skins ship slim 4-5px seek bars: draw what is there.
 				src = src.Intersect(sheet.Bounds())
 			}
 		}
@@ -192,6 +195,18 @@ func (v *View) Sprite(name string) *ebiten.Image {
 func (v *View) HasSprite(name string) bool {
 	_, ok := v.sprites[name]
 	return ok
+}
+
+// Omitted reports whether the skin ships the sheet of sprite name but crops it
+// before the sprite starts. Skins do that on purpose to hide a control, so it
+// calls for drawing nothing instead of a placeholder.
+func (v *View) Omitted(name string) bool {
+	def, ok := skin.Definition(name)
+	if !ok {
+		return false
+	}
+	sheet, ok := v.sheets[def.Sheet]
+	return ok && !def.Src.Overlaps(sheet.Bounds())
 }
 
 // Glyph returns the cached 5x6 bitmap glyph for r from text.bmp, falling back

@@ -374,7 +374,9 @@ func (g *Game) drawEQContent(screen *ebiten.Image, topY int, focused bool) {
 		skin.EQPresetsButton, skin.EQPresetsButtonSelected,
 		g.pointer.Active() == WidgetEQPresets && g.pointer.Pressed(),
 	)
-	g.drawSprite(screen, presetSprite, image.Pt(217, topY+18))
+	if !g.view.Omitted(presetSprite) {
+		g.drawSprite(screen, presetSprite, image.Pt(217, topY+18))
+	}
 
 	g.drawEQGraph(screen, 86, topY+17)
 
@@ -385,6 +387,10 @@ func (g *Game) drawEQContent(screen *ebiten.Image, topY int, focused bool) {
 }
 
 func (g *Game) drawEQSlider(screen *ebiten.Image, x, y int, val float64, active bool) {
+	// Skins without visible sliders crop eqmain.bmp above the whole strip.
+	if g.view.Omitted(skin.EQSliderBackground) {
+		return
+	}
 	var op ebiten.DrawImageOptions
 	op.Filter = ebiten.FilterNearest
 	op.GeoM.Translate(float64(x), float64(y))

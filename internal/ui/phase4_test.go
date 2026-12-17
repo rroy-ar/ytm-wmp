@@ -471,6 +471,31 @@ func TestDrawEQWithPartial275x294Sheet(t *testing.T) {
 		}
 	})
 
+	t.Run("275x163 hides sliders and presets button", func(t *testing.T) {
+		dir := t.TempDir()
+		writeBMP(t, dir, "main.bmp", 275, 116)
+		writeBMP(t, dir, "eqmain.bmp", 275, 163)
+
+		s, err := skin.Open(dir)
+		if err != nil {
+			t.Fatalf("skin.Open = %v", err)
+		}
+		g := NewGame(context.Background(), s, newFakeController(), &fakeAudioLifecycle{})
+		defer g.Close()
+		g.panels[panelEQ].visible = true
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update = %v", err)
+		}
+		g.Draw(ebiten.NewImage(275, g.canvasHeight()))
+
+		if !g.view.Omitted(skin.EQPresetsButton) {
+			t.Fatal("EQPresetsButton should be omitted on 275x163 eqmain.bmp")
+		}
+		if g.view.Missing("EQ_SLIDER_FRAME") {
+			t.Fatal("cropped EQ strip should draw no sliders, not placeholders")
+		}
+	})
+
 	t.Run("275x314 draws graph without preamp line", func(t *testing.T) {
 		dir := t.TempDir()
 		writeBMP(t, dir, "main.bmp", 275, 116)

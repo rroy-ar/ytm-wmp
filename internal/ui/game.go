@@ -225,6 +225,12 @@ func WithBufferApplier(fn func(time.Duration)) GameOption {
 	return func(g *Game) { g.bufferApplier = fn }
 }
 
+// WithDiscordSwitch registers the callback invoked when Discord Rich Presence
+// is turned on or off. It runs on the UI thread and must not block.
+func WithDiscordSwitch(fn func(enabled bool)) GameOption {
+	return func(g *Game) { g.discordSwitch = fn }
+}
+
 // WithDefaultSkinPath sets the bundled dev-skin path used by Settings reset.
 func WithDefaultSkinPath(path string) GameOption {
 	return func(g *Game) { g.defaultSkinPath = path }
@@ -260,6 +266,7 @@ func WithInitialConfig(cfg store.Config) GameOption {
 		g.balance = cfg.Balance
 		g.scale = cfg.Scale
 		g.bufferMs = cfg.BufferMs
+		g.discord = cfg.Discord
 		g.cacheDir = cfg.CacheDir
 		g.cacheMaxMB = cfg.CacheMaxMB
 		g.ytdlpStatus.Configured = cfg.ToolPaths.YTDLP
@@ -851,6 +858,7 @@ func (g *Game) currentConfig() store.Config {
 		LastSearch: g.searchQuery,
 
 		CrossfadeSec: int(snap.Crossfade / time.Second),
+		Discord:      g.discord,
 		ToolPaths: store.ToolPaths{
 			YTDLP:  g.ytdlpStatus.Configured,
 			FFmpeg: g.ffmpegStatus.Configured,

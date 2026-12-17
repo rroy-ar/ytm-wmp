@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -59,5 +60,43 @@ func TestCrossfadeIsPersisted(t *testing.T) {
 	cfg, _, err := store.Load(path)
 	if err != nil || cfg.CrossfadeSec != 5 {
 		t.Fatalf("saved crossfade %d (err %v), want 5", cfg.CrossfadeSec, err)
+	}
+}
+
+func TestDiscordSwitch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	var calls []bool
+	open := func() *Game {
+		cfg, _, err := store.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := NewGame(context.Background(), nil, newFakeController(), &fakeAudioLifecycle{},
+			WithConfigPath(path),
+			WithInitialConfig(cfg),
+			WithDiscordSwitch(func(on bool) { calls = append(calls, on) }),
+		)
+		g.openSettings()
+		return g
+	}
+
+	g := open()
+	if g.discord {
+		t.Fatal("Discord is on by default")
+	}
+	g.onClick(WidgetSettingsDiscord)
+	g.Close()
+
+	g = open() // the choice survives a restart
+	if !g.discord {
+		t.Fatal("Discord is off after turning it on and restarting")
+	}
+	g.onClick(WidgetSettingsDiscord)
+	g.Close()
+	if cfg, _, err := store.Load(path); err != nil || cfg.Discord {
+		t.Fatalf("saved discord = %v (err %v), want off", cfg.Discord, err)
+	}
+	if !slices.Equal(calls, []bool{true, false}) {
+		t.Fatalf("switch calls = %v, want on then off", calls)
 	}
 }

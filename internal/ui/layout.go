@@ -127,6 +127,7 @@ const (
 	WidgetSettingsBuffer       = "settings.buffer"
 	WidgetSettingsFadeDown     = "settings.crossfade.down"
 	WidgetSettingsFadeUp       = "settings.crossfade.up"
+	WidgetSettingsDiscord      = "settings.discord"
 	WidgetSettingsCacheEdit    = "settings.cache.edit"
 	WidgetSettingsCacheMax     = "settings.cache.max"
 	WidgetSettingsCachePrune   = "settings.cache.prune"
@@ -214,7 +215,8 @@ var (
 	SettingsScaleBounds         = image.Rect(6, 48, 126, 65)
 	SettingsBufferBounds        = image.Rect(132, 48, 269, 65)
 	SettingsCrossfadeDownBounds = image.Rect(6, 67, 22, 84)
-	SettingsCrossfadeUpBounds   = image.Rect(253, 67, 269, 84)
+	SettingsCrossfadeUpBounds   = image.Rect(118, 67, 134, 84)
+	SettingsDiscordBounds       = image.Rect(140, 67, 269, 84)
 	SettingsCacheEditBounds     = image.Rect(228, 88, 269, 103)
 	SettingsCacheMaxBounds      = image.Rect(6, 118, 120, 135)
 	SettingsCachePruneBounds    = image.Rect(124, 118, 194, 135)

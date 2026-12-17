@@ -85,6 +85,9 @@ type settingsState struct {
 
 	bufferApplier func(time.Duration)
 
+	discord       bool // show the playing track on Discord
+	discordSwitch func(enabled bool)
+
 	editTarget settingsEditTarget
 	editField  textField
 }
@@ -338,6 +341,17 @@ func crossfadeLabel(d time.Duration) string {
 	return fmt.Sprintf("CROSSFADE: %ds", d/time.Second)
 }
 
+func (g *Game) toggleDiscord() {
+	g.discord = !g.discord
+	if g.discordSwitch != nil {
+		g.discordSwitch(g.discord)
+	}
+	g.markConfigDirty()
+	if g.discord {
+		g.pushToast(toastInfo, "Discord shows what you play", defaultInfoToastTTL)
+	}
+}
+
 func (g *Game) cycleCacheMaxMB() {
 	g.cacheMaxMB = cycleIntPreset(g.cacheMaxMB, cacheMaxPresets)
 	g.markConfigDirty()
@@ -473,6 +487,7 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 		Widget{ID: WidgetSettingsBuffer, Bounds: offsetRect(SettingsBufferBounds, dy)},
 		Widget{ID: WidgetSettingsFadeDown, Bounds: offsetRect(SettingsCrossfadeDownBounds, dy)},
 		Widget{ID: WidgetSettingsFadeUp, Bounds: offsetRect(SettingsCrossfadeUpBounds, dy)},
+		Widget{ID: WidgetSettingsDiscord, Bounds: offsetRect(SettingsDiscordBounds, dy)},
 		Widget{ID: WidgetSettingsCacheEdit, Bounds: offsetRect(SettingsCacheEditBounds, dy)},
 		Widget{ID: WidgetSettingsCacheMax, Bounds: offsetRect(SettingsCacheMaxBounds, dy)},
 		Widget{ID: WidgetSettingsCachePrune, Bounds: offsetRect(SettingsCachePruneBounds, dy)},
@@ -496,7 +511,7 @@ func appendSettingsWidgets(dst []Widget, dy int, editing bool) []Widget {
 }
 
 func settingsWidgetsAt(dy int, editing bool) []Widget {
-	return appendSettingsWidgets(make([]Widget, 0, 20), dy, editing)
+	return appendSettingsWidgets(make([]Widget, 0, 21), dy, editing)
 }
 
 func (g *Game) onSettingsClick(id string) bool {
@@ -519,6 +534,9 @@ func (g *Game) onSettingsClick(id string) bool {
 		return true
 	case WidgetSettingsFadeUp:
 		g.stepCrossfade(time.Second)
+		return true
+	case WidgetSettingsDiscord:
+		g.toggleDiscord()
 		return true
 	case WidgetSettingsCacheEdit:
 		g.startSettingsEdit(editTargetCacheDir, g.cacheDir)
@@ -589,12 +607,17 @@ func (g *Game) drawSettings(screen *ebiten.Image, topY int) {
 	}
 	g.drawToggleButtonRect(screen, offsetRect(SettingsBufferBounds, topY), WidgetSettingsBuffer, bufLabel, g.bufferMs > 0)
 
-	// 3. Crossfade.
+	// 3. Crossfade & Discord.
 	down, up := offsetRect(SettingsCrossfadeDownBounds, topY), offsetRect(SettingsCrossfadeUpBounds, topY)
 	fadeRect := image.Rect(down.Max.X+1, down.Min.Y, up.Min.X-1, down.Max.Y)
 	g.drawButtonRect(screen, down, WidgetSettingsFadeDown, "-")
 	g.drawToggleButtonRect(screen, fadeRect, "", crossfadeLabel(g.snap.Crossfade), g.snap.Crossfade > 0)
 	g.drawButtonRect(screen, up, WidgetSettingsFadeUp, "+")
+	discordLabel := "DISCORD: OFF"
+	if g.discord {
+		discordLabel = "DISCORD: ON"
+	}
+	g.drawToggleButtonRect(screen, offsetRect(SettingsDiscordBounds, topY), WidgetSettingsDiscord, discordLabel, g.discord)
 
 	// 4. Artwork Cache.
 	vector.DrawFilledRect(screen, 4, float32(86+topY), 267, 51, colSurfaceBg, false)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/rroy-ar/ytm-wmp/internal/playback"
@@ -40,6 +41,9 @@ type Presence struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
+	enabled  atomic.Bool
+	switched chan struct{} // signals a change of enabled
+
 	// The run goroutine owns the fields below.
 	conn     net.Conn     // nil while disconnected
 	frames   <-chan frame // frames read from conn, closed when it breaks
@@ -49,16 +53,32 @@ type Presence struct {
 	nextDial time.Time
 }
 
-// New starts mirroring ctrl's state in the background.
-func New(ctrl Controller) *Presence {
-	return start(ctrl, dialSocket)
+// New mirrors ctrl's state in the background whenever it is enabled.
+func New(ctrl Controller, enabled bool) *Presence {
+	return start(ctrl, enabled, dialSocket)
 }
 
-func start(ctrl Controller, dial func(context.Context) (net.Conn, error)) *Presence {
+func start(ctrl Controller, enabled bool, dial func(context.Context) (net.Conn, error)) *Presence {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &Presence{ctrl: ctrl, dial: dial, cancel: cancel, done: make(chan struct{})}
+	p := &Presence{
+		ctrl:     ctrl,
+		dial:     dial,
+		cancel:   cancel,
+		done:     make(chan struct{}),
+		switched: make(chan struct{}, 1),
+	}
+	p.enabled.Store(enabled)
 	go p.run(ctx)
 	return p
+}
+
+// SetEnabled shows or removes the presence. It never blocks.
+func (p *Presence) SetEnabled(enabled bool) {
+	p.enabled.Store(enabled)
+	select {
+	case p.switched <- struct{}{}:
+	default:
+	}
 }
 
 // Close disconnects, which makes Discord remove the presence.
@@ -80,6 +100,7 @@ func (p *Presence) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-changed:
+		case <-p.switched:
 		case <-retry.C:
 		case f, ok := <-p.frames:
 			if !ok {
@@ -108,6 +129,11 @@ func (p *Presence) run(ctx context.Context) {
 // sync brings Discord in line with the current playback state. A positive wait
 // means that it has to be called again after that time.
 func (p *Presence) sync(ctx context.Context) (wait time.Duration, err error) {
+	if !p.enabled.Load() {
+		p.disconnect()
+		p.nextDial = time.Time{} // connect at once when enabled again
+		return 0, nil
+	}
 	now := time.Now()
 	want, settled := activityFor(p.ctrl.Snapshot(), now)
 	if !settled || sameActivity(want, p.shown) {

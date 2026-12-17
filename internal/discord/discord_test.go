@@ -160,15 +160,20 @@ func wantTitles(t *testing.T, d *fakeDiscord, want string) {
 
 func runPresence(t *testing.T, d *fakeDiscord, test func(t *testing.T, c *fakeController)) {
 	t.Helper()
+	runSwitchable(t, d, true, func(t *testing.T, c *fakeController, _ *Presence) { test(t, c) })
+}
+
+func runSwitchable(t *testing.T, d *fakeDiscord, enabled bool, test func(*testing.T, *fakeController, *Presence)) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		d.t = t
 		c := newFakeController()
-		p := start(c, d.dial)
+		p := start(c, enabled, d.dial)
 		defer func() {
 			p.Close()
 			synctest.Wait()
 		}()
-		test(t, c)
+		test(t, c, p)
 	})
 }
 
@@ -257,6 +262,32 @@ func TestPresenceReconnects(t *testing.T) {
 	})
 }
 
+func TestPresenceSwitch(t *testing.T) {
+	d := &fakeDiscord{}
+	runSwitchable(t, d, false, func(t *testing.T, c *fakeController, p *Presence) {
+		c.set(playing("One"))
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if d.dials != 0 {
+			t.Fatalf("dialled %d times while disabled", d.dials)
+		}
+
+		p.SetEnabled(true)
+		wantTitles(t, d, "One")
+
+		p.SetEnabled(false)
+		synctest.Wait()
+		if err := writeFrame(d.conn, opPing, nil); err == nil {
+			t.Fatal("still connected after being disabled")
+		}
+
+		// Turning it back on is bound by the rate limit, not the dial interval.
+		p.SetEnabled(true)
+		time.Sleep(sendInterval)
+		wantTitles(t, d, "One|One")
+	})
+}
+
 func TestPresenceAnswersPing(t *testing.T) {
 	d := &fakeDiscord{}
 	runPresence(t, d, func(t *testing.T, c *fakeController) {
@@ -290,7 +321,7 @@ func TestCloseInterruptsHandshake(t *testing.T) {
 		defer server.Close()
 		c := newFakeController()
 		c.set(playing("One"))
-		p := start(c, func(context.Context) (net.Conn, error) { return client, nil })
+		p := start(c, true, func(context.Context) (net.Conn, error) { return client, nil })
 		synctest.Wait() // blocked: nobody reads the handshake
 		began := time.Now()
 		p.Close()

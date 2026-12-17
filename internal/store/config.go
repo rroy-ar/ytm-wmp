@@ -184,6 +184,7 @@ type Config struct {
 	Repeat        string                 `json:"repeat"`
 	Autoplay      bool                   `json:"autoplay"`
 	CrossfadeSec  int                    `json:"crossfade_sec"`
+	Discord       bool                   `json:"discord,omitempty"`
 	LastSearch    string                 `json:"last_search,omitempty"`
 	ToolPaths     ToolPaths              `json:"tool_paths,omitempty"`
 }

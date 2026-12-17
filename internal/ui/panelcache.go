@@ -154,6 +154,7 @@ type uiDigest struct {
 	skinPath    string
 	bufferMs    int
 	crossfade   time.Duration
+	discord     bool
 	cacheDir    string
 	cacheMaxMB  int
 	cacheFiles  int
@@ -431,6 +432,7 @@ func (g *Game) syncUIDigest(now time.Time) {
 			updateField(&d.skinPath, g.skinPath, &bits, dirtyBrowser)
 			updateField(&d.bufferMs, g.bufferMs, &bits, dirtyBrowser)
 			updateField(&d.crossfade, g.snap.Crossfade, &bits, dirtyBrowser)
+			updateField(&d.discord, g.discord, &bits, dirtyBrowser)
 			updateField(&d.cacheDir, g.cacheDir, &bits, dirtyBrowser)
 			updateField(&d.cacheMaxMB, g.cacheMaxMB, &bits, dirtyBrowser)
 			updateField(&d.cacheFiles, g.cacheFiles, &bits, dirtyBrowser)

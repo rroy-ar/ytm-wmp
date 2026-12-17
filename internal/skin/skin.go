@@ -54,6 +54,7 @@ type Skin struct {
 	playlistStyle PlaylistStyle
 	visColors     [24]color.RGBA
 	regions       [numRegions]*image.Alpha
+	cursors       [numCursorRoles]*Cursor
 	warnings      []string
 }
 
@@ -287,24 +288,13 @@ func readZipReader(zr *zip.Reader) (map[string][]byte, error) {
 		if !isSupportedAsset(assetName) {
 			continue
 		}
-		if file.UncompressedSize64 > maxAssetBytes {
-			return nil, fmt.Errorf("asset %q is too large (%d bytes)", assetName, file.UncompressedSize64)
-		}
-
-		rc, err := file.Open()
+		data, err := readZipFile(file, assetName)
 		if err != nil {
-			return nil, fmt.Errorf("read asset %q: %w", assetName, err)
-		}
-		data, readErr := io.ReadAll(io.LimitReader(rc, maxAssetBytes+1))
-		closeErr := rc.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("read asset %q: %w", assetName, readErr)
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("read asset %q: %w", assetName, closeErr)
-		}
-		if len(data) > maxAssetBytes {
-			return nil, fmt.Errorf("asset %q exceeds the %d-byte limit", assetName, maxAssetBytes)
+			if !isCosmeticAsset(assetName) {
+				return nil, err
+			}
+			// Keep the name, so that decoding the empty asset can warn.
+			data = nil
 		}
 		if err := buf.add(assetName, data); err != nil {
 			return nil, err
@@ -313,8 +303,36 @@ func readZipReader(zr *zip.Reader) (map[string][]byte, error) {
 	return buf.assets, nil
 }
 
+func readZipFile(file *zip.File, assetName string) ([]byte, error) {
+	if file.UncompressedSize64 > maxAssetBytes {
+		return nil, fmt.Errorf("asset %q is too large (%d bytes)", assetName, file.UncompressedSize64)
+	}
+	rc, err := file.Open()
+	if err != nil {
+		return nil, fmt.Errorf("read asset %q: %w", assetName, err)
+	}
+	data, readErr := io.ReadAll(io.LimitReader(rc, maxAssetBytes+1))
+	closeErr := rc.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("read asset %q: %w", assetName, readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("read asset %q: %w", assetName, closeErr)
+	}
+	if len(data) > maxAssetBytes {
+		return nil, fmt.Errorf("asset %q exceeds the %d-byte limit", assetName, maxAssetBytes)
+	}
+	return data, nil
+}
+
 func isSupportedAsset(name string) bool {
-	return strings.HasSuffix(name, ".bmp") || name == "pledit.txt" || name == "viscolor.txt" || name == regionAsset
+	return strings.HasSuffix(name, ".bmp") || name == "pledit.txt" || name == "viscolor.txt" || isCosmeticAsset(name)
+}
+
+// isCosmeticAsset reports whether the skin is complete without name, so that a
+// damaged or repeated copy must not reject the skin.
+func isCosmeticAsset(name string) bool {
+	return name == regionAsset || isCursorAsset(name)
 }
 
 // normalizeName turns a ZIP or filesystem path into a lowercased basename.
@@ -356,8 +374,7 @@ func (b *assetBuffer) add(name string, data []byte) error {
 		return fmt.Errorf("skin contains more than %d BMP assets", maxAssets)
 	}
 	if _, exists := b.assets[name]; exists {
-		if name == regionAsset {
-			// Purely cosmetic: a stray second copy must not reject the skin.
+		if isCosmeticAsset(name) {
 			return nil
 		}
 		return fmt.Errorf("duplicate skin asset %q", name)
@@ -387,6 +404,9 @@ func decode(assets map[string][]byte) (*Skin, error) {
 		visColors:     parseViscolorTxt(assets["viscolor.txt"]),
 	}
 	s.regions, s.warnings = parseRegionTxt(assets[regionAsset])
+	cursors, cursorWarnings := parseCursors(assets)
+	s.cursors = cursors
+	s.warnings = append(s.warnings, cursorWarnings...)
 	totalPixels := 0
 	for _, name := range names {
 		if !strings.HasSuffix(name, ".bmp") {

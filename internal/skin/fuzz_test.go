@@ -26,6 +26,9 @@ func FuzzSkinOpen(f *testing.F) {
 		if w, err := zw.Create("region.txt"); err == nil {
 			_, _ = w.Write([]byte("[Normal]\nNumPoints=3\nPointList=0,0 9,0 0,9\n"))
 		}
+		if w, err := zw.Create("normal.cur"); err == nil {
+			_, _ = w.Write(encodeCur(curImage{w: 32, h: 32, bpp: 8}))
+		}
 		_ = zw.Close()
 		f.Add(zipBuf.Bytes())
 	}
@@ -45,6 +48,7 @@ func FuzzSkinOpen(f *testing.F) {
 		_ = s.PlaylistStyle()
 		_ = s.VisColors()
 		_ = s.RegionMask(RegionMain)
+		_ = s.Cursor(CursorMiniMainClose)
 		_, _, _ = s.Lookup(MainBackground)
 	})
 }

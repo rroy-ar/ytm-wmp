@@ -15,3 +15,15 @@ func (*Shaper) Set(*image.Alpha) {}
 
 // Close does nothing.
 func (*Shaper) Close() {}
+
+// Cursor does nothing on this platform.
+type Cursor struct{}
+
+// NewCursor returns a no-op cursor.
+func NewCursor() *Cursor { return &Cursor{} }
+
+// Set does nothing.
+func (*Cursor) Set(*image.NRGBA, image.Point) {}
+
+// Close does nothing.
+func (*Cursor) Close() {}

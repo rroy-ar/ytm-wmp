@@ -1,6 +1,7 @@
 package winshape
 
 import (
+	"bytes"
 	"image"
 	"math/rand"
 	"testing"
@@ -98,4 +99,23 @@ func TestShaperClosesWithoutAnyMask(t *testing.T) {
 	s.Set(nil)
 	s.Close()
 	s.Close()
+}
+
+func TestCursorClosesWithoutAnyImage(t *testing.T) {
+	c := NewCursor()
+	c.Set(nil, image.Point{})
+	c.Set(nil, image.Point{})
+	c.Close()
+	c.Close()
+}
+
+func TestARGBPixelsPremultiplies(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	copy(img.Pix, []byte{0xff, 0x80, 0x00, 0x80, 0x11, 0x22, 0x33, 0xff})
+	if got, want := argbPixels(img, false), []byte{0x00, 0x40, 0x80, 0x80, 0x33, 0x22, 0x11, 0xff}; !bytes.Equal(got, want) {
+		t.Errorf("LSB first = %x, want %x", got, want)
+	}
+	if got, want := argbPixels(img, true), []byte{0x80, 0x80, 0x40, 0x00, 0xff, 0x11, 0x22, 0x33}; !bytes.Equal(got, want) {
+		t.Errorf("MSB first = %x, want %x", got, want)
+	}
 }

@@ -1,9 +1,13 @@
-// Package winshape gives the application's OS window a non-rectangular outline.
+// Package winshape gives the application's OS window what Ebitengine cannot: a
+// non-rectangular outline and mouse cursors from an image.
 //
-// On X11 it uses the SHAPE extension, the counterpart of the SetWindowRgn call
+// For the outline on X11 it uses the SHAPE extension, the counterpart of the SetWindowRgn call
 // classic Winamp relied on: the server clips both drawing and input, so clicks
 // in a cut-away area reach the window behind and no compositor is needed. Other
 // platforms get a no-op and depend on a transparent framebuffer instead.
+//
+// Cursors go through the RENDER extension, which keeps their colors and alpha.
+// Other platforms keep the system cursor.
 package winshape
 
 import (
@@ -63,4 +67,25 @@ func maskRuns(mask *image.Alpha) []image.Rectangle {
 		open = next
 	}
 	return rects
+}
+
+// argbPixels packs img as premultiplied 32-bit ARGB words in the given byte
+// order.
+func argbPixels(img *image.NRGBA, msbFirst bool) []byte {
+	size := img.Rect.Size()
+	out := make([]byte, 0, size.X*size.Y*4)
+	for y := range size.Y {
+		row := img.Pix[y*img.Stride:][:size.X*4]
+		for x := 0; x < len(row); x += 4 {
+			a := uint32(row[x+3])
+			premultiply := func(c byte) byte { return byte((uint32(c)*a + 127) / 255) }
+			r, g, b := premultiply(row[x]), premultiply(row[x+1]), premultiply(row[x+2])
+			if msbFirst {
+				out = append(out, byte(a), r, g, b)
+			} else {
+				out = append(out, b, g, r, byte(a))
+			}
+		}
+	}
+	return out
 }

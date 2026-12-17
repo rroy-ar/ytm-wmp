@@ -6,11 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
-	"log"
 	"log/slog"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/jezek/xgb"
@@ -25,65 +22,40 @@ const (
 	maxShapeRects = 30000
 )
 
-var xgbLoggerOnce sync.Once
-
 // Shaper applies masks to this process's window from its own goroutine and X
 // connection. It stays disconnected until the first mask arrives, so
 // rectangular skins cost nothing.
 type Shaper struct {
-	masks chan *image.Alpha
-	done  chan struct{}
-	once  sync.Once
-	wg    sync.WaitGroup
+	worker worker[*image.Alpha]
 }
 
 // New starts a shaper. Call Close to stop it.
 func New() *Shaper {
-	s := &Shaper{
-		masks: make(chan *image.Alpha, 1),
-		done:  make(chan struct{}),
-	}
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		if err := s.run(); err != nil {
-			slog.Warn("window shaping unavailable", "err", err)
-		}
-	}()
+	s := &Shaper{}
+	s.worker.start("window shaping", s.run)
 	return s
 }
 
 // Set queues a mask in canvas pixels, or nil for a plain rectangle. It never
 // blocks: a newer mask replaces one that was not applied yet. It must be called
 // from a single goroutine, and the mask must not be modified afterwards.
-func (s *Shaper) Set(mask *image.Alpha) {
-	select {
-	case <-s.masks:
-	default:
-	}
-	s.masks <- mask
-}
+func (s *Shaper) Set(mask *image.Alpha) { s.worker.set(mask) }
 
 // Close stops the shaper and waits for it.
-func (s *Shaper) Close() {
-	s.once.Do(func() { close(s.done) })
-	s.wg.Wait()
-}
+func (s *Shaper) Close() { s.worker.close() }
 
 func (s *Shaper) run() error {
+	masks, done := s.worker.values, s.worker.done
 	var mask *image.Alpha
 	for mask == nil {
 		select {
-		case mask = <-s.masks:
-		case <-s.done:
+		case mask = <-masks:
+		case <-done:
 			return nil
 		}
 	}
 
-	xgbLoggerOnce.Do(func() {
-		xgb.Logger = log.New(io.Discard, "", 0)
-	})
-	conn, err := xgb.NewConn()
+	conn, err := connect()
 	if err != nil {
 		return fmt.Errorf("connecting to X server: %w", err)
 	}
@@ -98,7 +70,7 @@ func (s *Shaper) run() error {
 		return fmt.Errorf("SHAPE extension: %w", err)
 	}
 
-	win, err := s.waitForWindow(conn)
+	win, err := waitForWindow(conn, done)
 	if err != nil || win == 0 {
 		return err
 	}
@@ -117,7 +89,7 @@ func (s *Shaper) run() error {
 	watchDone = make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		watchSize(conn, win, sizes, s.done)
+		watchSize(conn, win, sizes, done)
 	}()
 
 	for {
@@ -125,13 +97,13 @@ func (s *Shaper) run() error {
 			slog.Debug("window shape not applied", "err", err)
 		}
 		select {
-		case mask = <-s.masks:
+		case mask = <-masks:
 		case next, ok := <-sizes:
 			if !ok {
 				return nil
 			}
 			size = next
-		case <-s.done:
+		case <-done:
 			return nil
 		}
 	}
@@ -187,8 +159,8 @@ func apply(conn *xgb.Conn, win xproto.Window, mask *image.Alpha, size image.Poin
 }
 
 // waitForWindow polls until Ebitengine has mapped its window. It returns 0
-// without an error when the shaper is closed first.
-func (s *Shaper) waitForWindow(conn *xgb.Conn) (xproto.Window, error) {
+// without an error when done is closed first.
+func waitForWindow(conn *xgb.Conn, done <-chan struct{}) (xproto.Window, error) {
 	atom, err := xproto.InternAtom(conn, false, uint16(len("_NET_WM_PID")), "_NET_WM_PID").Reply()
 	if err != nil {
 		return 0, fmt.Errorf("interning _NET_WM_PID: %w", err)
@@ -206,7 +178,7 @@ func (s *Shaper) waitForWindow(conn *xgb.Conn) (xproto.Window, error) {
 		case <-ticker.C:
 		case <-timeout.C:
 			return 0, errors.New("application window not found")
-		case <-s.done:
+		case <-done:
 			return 0, nil
 		}
 	}

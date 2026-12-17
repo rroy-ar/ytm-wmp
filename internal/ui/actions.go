@@ -298,3 +298,13 @@ func (g *Game) updatePanelFocus(pt image.Point) {
 		g.focusedPanel = panelMain
 	}
 }
+
+// onMainRightClick opens the skin picker, as the main window's skin button
+// does, when pt lies on the main window. It reports whether it did.
+func (g *Game) onMainRightClick(pt image.Point) bool {
+	if g.pointer.Pressed() || !pt.In(image.Rect(0, 0, MainWindowWidth, g.mainHeight())) {
+		return false
+	}
+	g.dispatchAction(actionOpenSkinPicker)
+	return true
+}

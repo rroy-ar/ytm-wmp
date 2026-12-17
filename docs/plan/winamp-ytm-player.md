@@ -105,8 +105,8 @@ Implemented and covered by tests:
   marquee/time digits/volume/balance/seek/shuffle/repeat/EQ/PL controls, a
   live `viscolor.txt` spectrum analyzer & oscilloscope (`vis.go`, click to cycle
   Spectrum -> Oscilloscope -> Off), a main-window skin picker button (`SK` to
-  the right of `REP`) that opens the OS file dialog (`zenity`/`yad`/`qarma`/
-  `kdialog`) and hot-reloads `.wsz`/`.zip` skins off the UI thread, skinned
+  the right of `REP`, or right-click anywhere on the main window) that opens
+  the OS file dialog (`zenity`/`yad`/`qarma`/`kdialog`) and hot-reloads `.wsz`/`.zip` skins off the UI thread, skinned
   `pledit.bmp` playlist editor (virtualized rows, click/Ctrl-click/Shift-click
   selection, drag-and-drop single/multi-track reordering with edge auto-scroll,
   double-click play, scrollbar/wheel, `ADD`/`REM`/`SEL`/`MISC`/

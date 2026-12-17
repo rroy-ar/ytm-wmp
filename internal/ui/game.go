@@ -576,6 +576,9 @@ func (g *Game) Update() error {
 			g.modal = modalNone
 		}
 	}
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
+		g.onMainRightClick(image.Pt(cursorX, cursorY))
+	}
 	if !g.artModalOpen() && !g.inSettings() && g.inBrowser() && g.showPL() && !g.plShaded() {
 		pt := image.Pt(cursorX, cursorY)
 		if len(g.detailStack) == 0 && g.activeTab != browserTabQueue &&

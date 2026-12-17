@@ -24,6 +24,7 @@ import (
 	catalogytdlp "github.com/rroy-ar/ytm-wmp/internal/catalog/ytdlp"
 	catalogytmusic "github.com/rroy-ar/ytm-wmp/internal/catalog/ytmusic"
 	"github.com/rroy-ar/ytm-wmp/internal/deps"
+	"github.com/rroy-ar/ytm-wmp/internal/discord"
 	"github.com/rroy-ar/ytm-wmp/internal/m3u"
 	"github.com/rroy-ar/ytm-wmp/internal/model"
 	"github.com/rroy-ar/ytm-wmp/internal/mpris"
@@ -61,6 +62,7 @@ func run() error {
 	playlistFlag := flag.String("playlist", "", "YouTube/YTM playlist URL or ID to load at startup")
 	autoplayFlag := flag.Bool("autoplay", true, "queue YouTube Music radio suggestions when the queue ends")
 	mprisFlag := flag.Bool("mpris", true, "enable Linux MPRIS D-Bus media controls")
+	discordFlag := flag.Bool("discord", false, "show the playing track on your Discord profile (needs the Discord desktop app)")
 	borderlessFlag := flag.Bool("borderless", true, "hide the OS title bar and drag the window by the skin's title bars")
 	versionFlag := flag.Bool("version", false, "print version and exit")
 	debug := flag.Bool("debug", false, "enable debug logging")
@@ -244,6 +246,11 @@ func run() error {
 				}
 			}()
 		}
+	}
+
+	if *discordFlag {
+		presence := discord.New(ctrl)
+		defer presence.Close()
 	}
 
 	_, logicalH := game.Layout(0, 0)

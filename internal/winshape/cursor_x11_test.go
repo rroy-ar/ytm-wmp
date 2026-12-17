@@ -11,6 +11,8 @@ import (
 
 	"github.com/jezek/xgb/xfixes"
 	"github.com/jezek/xgb/xproto"
+
+	"github.com/rroy-ar/ytm-wmp/internal/skin"
 )
 
 // TestLiveCursor reads the cursor back from the X server. It maps a small window
@@ -86,13 +88,49 @@ func TestLiveCursor(t *testing.T) {
 		img.SetNRGBA(3, 2, col)
 		hot := image.Pt(7+i, 4)
 		want := [...]uint32{0xffff0000, 0x80000080}[i]
-		c.Set(img, hot)
+		c.Set(&skin.Cursor{Frames: []skin.CursorFrame{{Image: img, Hotspot: hot}}})
 		waitFor("custom cursor", func(r *xfixes.GetCursorImageReply) bool {
 			return r.Width == 32 && r.Height == 20 && image.Pt(int(r.Xhot), int(r.Yhot)) == hot &&
 				r.CursorImage[2*32+3] == want && r.CursorImage[0] == 0
 		})
 	}
-	c.Set(nil, image.Point{})
+
+	frames := make([]skin.CursorFrame, 4)
+	for i := range 3 {
+		img := image.NewNRGBA(image.Rect(0, 0, 24, 24))
+		img.SetNRGBA(0, 0, color.NRGBA{R: uint8(i + 1), A: 0xff})
+		frames[i] = skin.CursorFrame{Image: img, Hotspot: image.Pt(i, 0), Delay: 100 * time.Millisecond}
+	}
+	frames[3] = frames[0]
+	c.Set(&skin.Cursor{Frames: frames})
+	var order []uint16
+	var seen []time.Time
+	for len(order) < 9 {
+		waitFor("next frame", func(r *xfixes.GetCursorImageReply) bool {
+			if r.Width != 24 || len(order) > 0 && r.Xhot == order[len(order)-1] {
+				return false
+			}
+			if want := 0xff000000 | uint32(r.Xhot+1)<<16; r.CursorImage[0] != want {
+				t.Fatalf("frame %d shows %#x, want %#x", r.Xhot, r.CursorImage[0], want)
+			}
+			order = append(order, r.Xhot)
+			seen = append(seen, time.Now())
+			return true
+		})
+	}
+	// Steps 3 and 0 show the same image, so the loop reads 0 1 2 0 1 2. The server
+	// reports the first step only from the second loop on.
+	for i, frame := range order[1:] {
+		if frame != (order[i]+1)%3 {
+			t.Fatalf("frames played as %v", order)
+		}
+	}
+	// Six changes later the same image appears again, two loops on.
+	if loop := seen[8].Sub(seen[2]); loop < 700*time.Millisecond || loop > 1600*time.Millisecond {
+		t.Errorf("two loops took %v, want about 800ms", loop)
+	}
+
+	c.Set(nil)
 	waitFor("system cursor", func(r *xfixes.GetCursorImageReply) bool {
 		return r.Width != 32 || r.Height != 20
 	})

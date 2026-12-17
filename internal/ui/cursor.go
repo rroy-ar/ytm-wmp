@@ -7,16 +7,15 @@ import (
 	"github.com/rroy-ar/ytm-wmp/internal/skin"
 )
 
-// WithCursorSetter enables the skin's own mouse cursors. fn receives a cursor
-// image and the pixel that points whenever the cursor changes, or nil for the
-// system cursor. It runs inside Update, so it must not block, and it must not
-// modify the image.
-func WithCursorSetter(fn func(img *image.NRGBA, hotspot image.Point)) GameOption {
+// WithCursorSetter enables the skin's own mouse cursors. fn receives the cursor
+// whenever it changes, or nil for the system cursor. It runs inside Update, so it
+// must not block, and it must not modify the cursor.
+func WithCursorSetter(fn func(*skin.Cursor)) GameOption {
 	return func(g *Game) { g.cursorSetter = fn }
 }
 
 type cursorState struct {
-	cursorSetter func(img *image.NRGBA, hotspot image.Point)
+	cursorSetter func(*skin.Cursor)
 	cursor       *skin.Cursor
 	// cursorHeld is set from the tick after a press until its release.
 	cursorHeld bool
@@ -39,11 +38,7 @@ func (g *Game) syncCursor() {
 		return
 	}
 	g.cursor = c
-	if c == nil {
-		g.cursorSetter(nil, image.Point{})
-		return
-	}
-	g.cursorSetter(c.Image, c.Hotspot)
+	g.cursorSetter(c)
 }
 
 // cursorRole maps a canvas point and the widget there to the classic cursor

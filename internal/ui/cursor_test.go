@@ -64,10 +64,10 @@ func TestCursorFollowsTheAreaUnderThePointer(t *testing.T) {
 	}
 	shown := ""
 	g := NewGame(context.Background(), cursorTestSkin(t, names...), newFakeController(), &fakeAudioLifecycle{},
-		WithCursorSetter(func(img *image.NRGBA, hot image.Point) {
+		WithCursorSetter(func(c *skin.Cursor) {
 			shown = "system"
-			if img != nil {
-				shown = names[hot.X]
+			if c != nil {
+				shown = names[c.Frames[0].Hotspot.X]
 			}
 		}))
 	defer g.Close()
@@ -139,11 +139,12 @@ func TestCursorFollowsTheAreaUnderThePointer(t *testing.T) {
 func TestCursorUpdatesOnlyWhenItChanges(t *testing.T) {
 	var shown []int
 	g := NewGame(context.Background(), cursorTestSkin(t, "normal", "volbal"), newFakeController(), &fakeAudioLifecycle{},
-		WithCursorSetter(func(img *image.NRGBA, hot image.Point) {
-			if img == nil {
-				hot.X = -1
+		WithCursorSetter(func(c *skin.Cursor) {
+			id := -1
+			if c != nil {
+				id = c.Frames[0].Hotspot.X
 			}
-			shown = append(shown, hot.X)
+			shown = append(shown, id)
 		}))
 	defer g.Close()
 	step := func(x, y int, pressed bool, want ...int) {

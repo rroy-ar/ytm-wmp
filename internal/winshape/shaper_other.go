@@ -2,7 +2,11 @@
 
 package winshape
 
-import "image"
+import (
+	"image"
+
+	"github.com/rroy-ar/ytm-wmp/internal/skin"
+)
 
 // Shaper does nothing on this platform.
 type Shaper struct{}
@@ -23,7 +27,7 @@ type Cursor struct{}
 func NewCursor() *Cursor { return &Cursor{} }
 
 // Set does nothing.
-func (*Cursor) Set(*image.NRGBA, image.Point) {}
+func (*Cursor) Set(*skin.Cursor) {}
 
 // Close does nothing.
 func (*Cursor) Close() {}

@@ -103,8 +103,8 @@ func TestShaperClosesWithoutAnyMask(t *testing.T) {
 
 func TestCursorClosesWithoutAnyImage(t *testing.T) {
 	c := NewCursor()
-	c.Set(nil, image.Point{})
-	c.Set(nil, image.Point{})
+	c.Set(nil)
+	c.Set(nil)
 	c.Close()
 	c.Close()
 }

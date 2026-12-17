@@ -1,12 +1,13 @@
 // Package winshape gives the application's OS window what Ebitengine cannot: a
-// non-rectangular outline and mouse cursors from an image.
+// non-rectangular outline and the mouse cursors of a skin.
 //
 // For the outline on X11 it uses the SHAPE extension, the counterpart of the SetWindowRgn call
 // classic Winamp relied on: the server clips both drawing and input, so clicks
 // in a cut-away area reach the window behind and no compositor is needed. Other
 // platforms get a no-op and depend on a transparent framebuffer instead.
 //
-// Cursors go through the RENDER extension, which keeps their colors and alpha.
+// Cursors go through the RENDER extension, which keeps their colors and
+// alpha and animates them.
 // Other platforms keep the system cursor.
 package winshape
 

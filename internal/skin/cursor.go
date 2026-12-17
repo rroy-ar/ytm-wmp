@@ -6,11 +6,12 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"time"
 )
 
 const (
-	// maxCursorBytes caps one cursor file; a 32x32 cursor is 2 to 5 KB.
-	maxCursorBytes = 512 << 10
+	// maxCursorBytes caps one cursor file; a 32x32 image is 1 to 5 KB.
+	maxCursorBytes = 1 << 20
 	// maxCursorSide is the largest side accepted for one cursor image.
 	maxCursorSide = 128
 	// maxCursorImages caps the size variants inspected in one file.
@@ -80,10 +81,18 @@ var cursorDefs = [numCursorRoles]struct {
 	CursorMiniPlaylist:      {"pwsnorm.cur", CursorPlaylist},
 }
 
-// Cursor is a decoded mouse cursor. Hotspot is the pixel that points.
+// Cursor is a decoded mouse cursor. It loops through its frames, of which there
+// is at least one. Frames that repeat share their image.
 type Cursor struct {
+	Frames []CursorFrame
+}
+
+// CursorFrame is one step of a cursor. Hotspot is the pixel that points. Delay
+// is zero unless the cursor is animated.
+type CursorFrame struct {
 	Image   *image.NRGBA
 	Hotspot image.Point
+	Delay   time.Duration
 }
 
 // Cursor returns the skin's cursor for role, or nil for the system cursor. The
@@ -131,18 +140,23 @@ func parseCursors(assets map[string][]byte) (cursors [numCursorRoles]*Cursor, wa
 	return cursors, warnings
 }
 
-// decodeCursor reads a Windows .cur file and picks the image Windows would have
-// shown: the one closest to 32x32, then the one with the most colors.
+// decodeCursor reads a still or animated Windows cursor, whatever its name.
 func decodeCursor(data []byte) (*Cursor, error) {
-	const dirSize, entrySize = 6, 16
 	if len(data) > maxCursorBytes {
 		return nil, fmt.Errorf("exceeds the %d-byte limit", maxCursorBytes)
 	}
 	if len(data) >= 4 && string(data[:4]) == "RIFF" {
-		return nil, errors.New("animated cursors are not supported")
+		return decodeAnimation(data)
 	}
+	return decodeStill(data)
+}
+
+// decodeStill reads a .cur file and picks the image Windows would have shown:
+// the one closest to 32x32, then the one with the most colors.
+func decodeStill(data []byte) (*Cursor, error) {
+	const dirSize, entrySize, typeCursor = 6, 16, 2
 	le := binary.LittleEndian
-	if len(data) < dirSize || le.Uint16(data) != 0 || le.Uint16(data[2:]) != 2 {
+	if len(data) < dirSize || le.Uint16(data) != 0 || le.Uint16(data[2:]) != typeCursor {
 		return nil, errors.New("not a cursor file")
 	}
 	count := min(int(le.Uint16(data[4:])), maxCursorImages)
@@ -151,7 +165,7 @@ func decodeCursor(data []byte) (*Cursor, error) {
 	}
 
 	var (
-		best     *Cursor
+		best     CursorFrame
 		bestBPP  int
 		firstErr error
 	)
@@ -164,23 +178,23 @@ func decodeCursor(data []byte) (*Cursor, error) {
 			}
 			continue
 		}
-		if best != nil {
+		if best.Image != nil {
 			d, bestD := sizeDistance(img), sizeDistance(best.Image)
 			if d > bestD || d == bestD && bpp <= bestBPP {
 				continue
 			}
 		}
 		size := img.Rect.Size()
-		best = &Cursor{Image: img, Hotspot: image.Pt(
+		best = CursorFrame{Image: img, Hotspot: image.Pt(
 			min(int(le.Uint16(entry[4:])), size.X-1),
 			min(int(le.Uint16(entry[6:])), size.Y-1),
 		)}
 		bestBPP = bpp
 	}
-	if best == nil {
+	if best.Image == nil {
 		return nil, firstErr
 	}
-	return best, nil
+	return &Cursor{Frames: []CursorFrame{best}}, nil
 }
 
 func sizeDistance(img *image.NRGBA) int {

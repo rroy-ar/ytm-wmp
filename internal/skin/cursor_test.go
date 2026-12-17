@@ -101,12 +101,12 @@ func TestDecodeCursorDepths(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.Hotspot != image.Pt(1, 1) {
-				t.Errorf("hotspot = %v, want it clamped to (1,1)", c.Hotspot)
+			if c.Frames[0].Hotspot != image.Pt(1, 1) {
+				t.Errorf("hotspot = %v, want it clamped to (1,1)", c.Frames[0].Hotspot)
 			}
 			for y := range 2 {
 				for x := range 2 {
-					if got := c.Image.NRGBAAt(x, y); got != tc.want[y][x] {
+					if got := c.Frames[0].Image.NRGBAAt(x, y); got != tc.want[y][x] {
 						t.Errorf("pixel (%d,%d) = %v, want %v", x, y, got, tc.want[y][x])
 					}
 				}
@@ -127,8 +127,8 @@ func TestDecodeCursorPicksTheClassicSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Image.Rect.Dx() != 32 || c.Hotspot.X != 2 {
-		t.Errorf("picked %v with hotspot %v, want the 8-bit 32x32 image", c.Image.Rect, c.Hotspot)
+	if c.Frames[0].Image.Rect.Dx() != 32 || c.Frames[0].Hotspot.X != 2 {
+		t.Errorf("picked %v with hotspot %v, want the 8-bit 32x32 image", c.Frames[0].Image.Rect, c.Frames[0].Hotspot)
 	}
 }
 
@@ -143,7 +143,6 @@ func TestDecodeCursorRejectsBadFiles(t *testing.T) {
 		"empty":            nil,
 		"icon":             patch(2, 1),
 		"no images":        patch(4, 0),
-		"animated":         []byte("RIFF\x00\x00\x00\x00ACON"),
 		"offset past end":  patch(6+12+3, 0xff),
 		"short directory":  good[:10],
 		"missing mask":     good[:len(good)-1],
@@ -155,7 +154,7 @@ func TestDecodeCursorRejectsBadFiles(t *testing.T) {
 	}
 	for name, data := range tests {
 		if c, err := decodeCursor(data); err == nil {
-			t.Errorf("%s: decoded %v, want an error", name, c.Image.Rect)
+			t.Errorf("%s: decoded %v, want an error", name, c.Frames[0].Image.Rect)
 		}
 	}
 }
@@ -183,7 +182,7 @@ func TestSkinCursorFallbacks(t *testing.T) {
 		CursorMiniMainClose:     3,
 		CursorEQSlider:          4,
 	} {
-		if c := s.Cursor(role); c == nil || c.Hotspot.X != want {
+		if c := s.Cursor(role); c == nil || c.Frames[0].Hotspot.X != want {
 			t.Errorf("role %d = %+v, want hotspot %d", role, c, want)
 		}
 	}
@@ -228,7 +227,7 @@ func TestDamagedCursorsDoNotRejectTheSkin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := s.Cursor(CursorMainClose); c == nil || c.Hotspot.X != 5 {
+	if c := s.Cursor(CursorMainClose); c == nil || c.Frames[0].Hotspot.X != 5 {
 		t.Errorf("close cursor = %+v, want the first normal.cur", c)
 	}
 	if w := s.Warnings(); len(w) != 1 || !strings.HasPrefix(w[0], "close.cur: ") {
@@ -240,10 +239,20 @@ func FuzzDecodeCursor(f *testing.F) {
 	for _, bpp := range []int{1, 4, 8, 24, 32} {
 		f.Add(encodeCur(curImage{w: 9, h: 5, bpp: bpp, hotX: 3}))
 	}
+	still := encodeCur(curImage{w: 9, h: 5, bpp: 1})
+	f.Add(encodeAni(4, []uint32{1, 2, 3}, []uint32{0, 1, 0}, still, still))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := decodeCursor(data)
-		if err == nil && !c.Hotspot.In(c.Image.Rect) {
-			t.Errorf("hotspot %v outside %v", c.Hotspot, c.Image.Rect)
+		if err != nil {
+			return
+		}
+		if len(c.Frames) == 0 {
+			t.Fatal("a cursor needs a frame")
+		}
+		for _, f := range c.Frames {
+			if !f.Hotspot.In(f.Image.Rect) {
+				t.Errorf("hotspot %v outside %v", f.Hotspot, f.Image.Rect)
+			}
 		}
 	})
 }

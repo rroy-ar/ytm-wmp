@@ -9,3 +9,6 @@ coverage.out
 
 # Local copyrighted .wsz test skins.
 /assets/skins/
+
+# Retired planning notes, kept locally only.
+/docs/plan/legacy/

@@ -55,9 +55,9 @@ Guidelines for coding agents working in `ytm-wmp`.
 
 ## Documentation
 
-- [`docs/plan/winamp-ytm-player.md`](docs/plan/winamp-ytm-player.md) is the **single source of truth** for architecture, design decisions, phase status, and upcoming work.
+- [`docs/plan/winamp-ytm-player.md`](docs/plan/winamp-ytm-player.md) is the **single source of truth** for architecture, design decisions, status, and upcoming work.
 - [`docs/adr/`](docs/adr/) records key architectural decisions (`0001-audio-backend.md`, `0002-single-window-model.md`, `0003-playback-actor-and-catalog-split.md`, `0004-gapless-playback.md`, `0005-borderless-shaped-window.md`, `0006-native-skin-cursors.md`).
-- [`README.md`](README.md) is the **public-facing** project README (features, screenshots, quick start, CLI flags, controls, architecture diagrams, roadmap). Keep internal phase logs and dev checklists in `docs/plan/winamp-ytm-player.md`, not in `README.md`.
+- [`README.md`](README.md) is the **public-facing** project README (features, screenshots, quick start, CLI flags, controls, architecture diagrams, roadmap). Keep internal status and dev checklists in `docs/plan/winamp-ytm-player.md`, not in `README.md`.
 
 ## Workflow Expectations
 
@@ -68,7 +68,7 @@ Guidelines for coding agents working in `ytm-wmp`.
    - Run the verification checks below and commit immediately after each cohesive change (implementation + its tests, or doc update).
    - Use concise conventional commit messages (e.g., `feat(skin): ...`, `fix(audio): ...`, `test(ui): ...`, `docs(plan): ...`).
 2. **Update docs whenever work is done**:
-   - After completing a feature, flag, phase, or architectural shift, update `docs/plan/winamp-ytm-player.md` (status summary, package layout, phase outcome, and commit trail) and keep `README.md` accurate for end users (features, flags, controls, architecture, roadmap — without adding internal phase logs).
+   - After completing a feature, flag, phase, or architectural shift, update `docs/plan/winamp-ytm-player.md` (status summary, package layout, and open work; no commit trail, phase log, or test coverage list) and keep `README.md` accurate for end users (features, flags, controls, architecture, roadmap — without adding internal phase logs).
    - Add or update an ADR in `docs/adr/` when changing concurrency, audio, rendering, or persistence architecture.
 3. **Verify before every commit**:
    ```sh

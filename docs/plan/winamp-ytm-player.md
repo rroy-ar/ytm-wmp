@@ -4,7 +4,7 @@ Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C (shade mode, double-size `D` button,
 and `region.txt` masks in a borderless window), 6E (Linux MPRIS2 D-Bus media controls and gapless playback), the `.cur` cursors of 6D, and 6F (Discord Rich Presence) are complete, and
-`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (skin corpus follow-ups, README troubleshooting/known limitations) remain. This document is
+`v0.1.0` / `v0.1.1` / `v0.2.0` / `v0.3.0` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (skin corpus follow-ups, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
 Last updated: 2026-12-17.
@@ -155,7 +155,7 @@ What is still missing:
 
 - Remaining optional Phase 6 fidelity chunk: skin browser (6D).
 - Remaining Phase 7 hardening: the two skin corpus follow-ups in section 11 and
-  README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, and `v0.2.0` releases, Linux
+  README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, `v0.2.0`, and `v0.3.0` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
 
 Keep the good parts: process cancellation, the stale-URL retry, the PCM pipe,
@@ -1177,7 +1177,7 @@ Each chunk must have a visible/audible demo and not regress v1.
   `-version` via `-ldflags`, `packaging/` (`ytm-wmp.desktop`, `ytm-wmp.svg`,
   `install.sh`) + `Makefile` handle Linux installation,
   `.github/workflows/release.yml` builds release tarballs + `SHA256SUMS` on
-  `v*` tags, and `v0.1.0` / `v0.1.1` / `v0.2.0` are released.
+  `v*` tags, and `v0.1.0` / `v0.1.1` / `v0.2.0` / `v0.3.0` are released.
 - Performance profiling & optimization (done): benchmarked and optimized
   audio FFT/EQ/VisRing, single-texture visualizer rasterization at 60 Hz, TTF
   metric and offscreen panel caching, dirty-state skip-draw, and zero-alloc
@@ -1329,12 +1329,12 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
-- `8b70018` fix(ui): put the playlist footer on the text.bmp grid
-- `1f0ddd1` fix(skinview,ui): draw slim seek bars and cropped EQ sheets
-- `488e4c2` feat(skin): play animated cursors
-- `5660d33` feat(ui): show the skin's mouse cursors
-- `576b7ae` feat(winshape): set mouse cursors from an image on X11
-- `93c949c` feat(skin): decode the classic .cur cursors
+- `5380d31` fix(ui): put the playlist footer on the text.bmp grid
+- `812ed26` fix(skinview,ui): draw slim seek bars and cropped EQ sheets
+- `d293f62` feat(skin): play animated cursors
+- `343796b` feat(ui): show the skin's mouse cursors
+- `0d65a4f` feat(winshape): set mouse cursors from an image on X11
+- `e6e54d6` feat(skin): decode the classic .cur cursors
 - `ac46ba0` feat(ui): add a Discord Rich Presence switch to Settings
 - `f87f228` feat(cmd): wire Discord Rich Presence behind -discord
 - `8e820d7` feat(discord): add a Rich Presence client for the playing track

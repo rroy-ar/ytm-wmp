@@ -4,8 +4,7 @@ Status: active execution plan. Phases 0, 1, 2, 3A, 3.5 cleanup, 3B, 4
 (complete classic skin system), 5 (full player UX and persistence), 6A (EQ DSP),
 6B (spectrum/oscilloscope visualizer), 6C (shade mode, double-size `D` button,
 and `region.txt` masks in a borderless window), 6E (Linux MPRIS2 D-Bus media controls and gapless playback), the `.cur` cursors of 6D, and 6F (Discord Rich Presence) are complete, and
-`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (20-skin `.wsz` corpus
-smoke check, README troubleshooting/known limitations) remain. This document is
+`v0.1.0` / `v0.1.1` / `v0.2.0` have shipped; the remaining optional Phase 6 chunk (6D skin browser) and remaining Phase 7 hardening (skin corpus follow-ups, README troubleshooting/known limitations) remain. This document is
 the single source of truth for architecture, status, and upcoming milestones.
 
 Last updated: 2026-12-17.
@@ -75,8 +74,10 @@ Implemented and covered by tests:
   28-frame volume/balance/EQ slider strips (tolerating partial slider sheets,
   missing `balance.bmp` via `volume.bmp` fallback, and optional slider thumbs),
   `EQ_GRAPH_LINE_COLORS`, `text.bmp` bitmap glyphs, `pledit.txt` styles, and
-  `viscolor.txt` palettes. Missing or truncated sprites become labelled magenta
-  placeholders.
+  `viscolor.txt` palettes. Slim 4-5px `posbar.bmp` sheets are drawn at their own
+  height, and EQ sliders or the presets button cropped out of `eqmain.bmp` are
+  left out (`View.Omitted`). Other missing or truncated sprites become labelled
+  magenta placeholders.
 - `internal/m3u` parses and formats `#EXTM3U` playlists of YouTube URLs/IDs.
 - `internal/mpris` implements a pure-Go Linux MPRIS2 D-Bus server
   (`org.mpris.MediaPlayer2.ytm_wmp`, falling back to `.instance<pid>`) wired
@@ -153,7 +154,7 @@ Implemented and covered by tests:
 What is still missing:
 
 - Remaining optional Phase 6 fidelity chunk: skin browser (6D).
-- Remaining Phase 7 hardening: real `.wsz` skin corpus smoke verification and
+- Remaining Phase 7 hardening: the two skin corpus follow-ups in section 11 and
   README troubleshooting/known limitations (`v0.1.0`, `v0.1.1`, and `v0.2.0` releases, Linux
   CI, packaging, and CPU/GPU/audio profiling and optimization are complete).
 
@@ -657,8 +658,9 @@ Implemented in Phase 1 and extended in Phases 4–6:
   `EQ_GRAPH_LINE_COLORS`, `text.bmp` glyphs, `pledit.txt` styles, and
   `viscolor.txt` palettes when the view is built.
 - Check every source rect against the uploaded sheet before `SubImage` (with
-  `balance.bmp` falling back to `volume.bmp`, partial slider backgrounds
-  intersected to sheet bounds, and optional slider thumbs skipped if absent).
+  `balance.bmp` falling back to `volume.bmp`, partial slider backgrounds and
+  seek bar sprites intersected to sheet bounds, optional slider thumbs skipped
+  if absent, and EQ controls skipped when `eqmain.bmp` ends above them).
   Otherwise missing/invalid rects become labelled magenta placeholders created
   once in `skinview.New`, not during `Draw`.
 - Draw at integer coordinates with `FilterNearest`.
@@ -1042,8 +1044,8 @@ corpus visual check (kept out of git).
 
 - Loader hardening (ZIP/dir, names, modern rejection, caps, alpha, optional
   assets) already landed in Phase 1; `OpenBytes`/`OpenFS` and `FuzzSkinOpen`
-  landed in Phase 4. Remaining: external multi-skin corpus check and any
-  1/4/16-bpp fallback the corpus proves necessary.
+  landed in Phase 4. The Phase 7 corpus check loaded every 1- and 4-bpp
+  sheet (no 16-bpp ones turned up); only one RLE8 sheet failed.
 - Port the full Webamp sprite table.
 - Bitmap text, marquee, time digits, stereo indicator, position bar, volume,
   balance, shuffle/repeat, EQ/PL toggles.
@@ -1180,8 +1182,17 @@ Each chunk must have a visible/audible demo and not regress v1.
   audio FFT/EQ/VisRing, single-texture visualizer rasterization at 60 Hz, TTF
   metric and offscreen panel caching, dirty-state skip-draw, and zero-alloc
   `Update()`.
-- Remaining: 20-skin `.wsz` corpus smoke check and README troubleshooting/known
-  limitations.
+- Skin corpus smoke check (done): 22 local `.wsz` skins driven on Xvfb with a
+  fake `yt-dlp` and a null audio device (play, volume, balance, seek, EQ, shade
+  modes, browser, quit). 21 load, respond, and exit cleanly. It led to fixes for
+  slim `posbar.bmp` sheets, `eqmain.bmp` cropped above the sliders, and the
+  playlist footer clock.
+- Remaining skin corpus follow-ups:
+  - `SFCommandSkin.wsz` holds two merged skins whose names differ only in case,
+    so the duplicate-basename rule (section 6.1) rejects it.
+  - `Minim_Eyes.wsz` has an RLE8 `balance.bmp`, which `x/image/bmp` cannot
+    decode; it falls back to `volume.bmp`.
+- Remaining: README troubleshooting/known limitations.
 
 **Verify:** v0.1 builds on Linux; a clean machine can install
 deps, launch, load a skin, search, and play; 20-skin smoke test passes; known
@@ -1318,6 +1329,8 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
+- `8b70018` fix(ui): put the playlist footer on the text.bmp grid
+- `1f0ddd1` fix(skinview,ui): draw slim seek bars and cropped EQ sheets
 - `488e4c2` feat(skin): play animated cursors
 - `5660d33` feat(ui): show the skin's mouse cursors
 - `576b7ae` feat(winshape): set mouse cursors from an image on X11
@@ -1455,6 +1468,6 @@ Recent trail as of this update (newest first):
 - `d4d9042` feat(skin): load classic .wsz archives and loose BMP directories
 - `1858514` refactor: land phase 0 architecture seams
 
-Next up is the remaining Phase 7 hardening (multi-skin `.wsz` corpus smoke
-testing and README troubleshooting/known limitations) plus remaining optional
+Next up is the remaining Phase 7 hardening (skin corpus follow-ups and README
+troubleshooting/known limitations) plus remaining optional
 Phase 6 fidelity work (6D skin browser).

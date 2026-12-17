@@ -58,9 +58,9 @@ https://github.com/user-attachments/assets/2e086a2c-362f-47a4-88af-98e7b9c72803
 
 ### Player UX & Persistence
 - **Linux MPRIS2 D-Bus integration (`org.mpris.MediaPlayer2.ytm_wmp`)**: works out of the box with desktop media keys, `playerctl`, GNOME/KDE/Waybar widgets, lock-screen controls, track metadata/artwork, seeking, shuffle, repeat, volume, and `OpenUri`.
-- **Discord Rich Presence (`-discord`)**: shows the playing track on your Discord profile with artist, artwork, a progress bar, and an "Open in YouTube Music" button. Off by default; needs the Discord desktop app, which can be started or restarted at any time.
+- **Discord Rich Presence**: shows the playing track on your Discord profile with artist, artwork, a progress bar, and an "Open in YouTube Music" button. Off by default; turn it on in Settings (`F2`). Needs only the Discord desktop app, which can be started or restarted at any time.
 - **Versioned, atomic `config.json` persistence**: restores skin, volume, balance, queue, window visibility/shade states, scale, audio buffer size, crossfade, artwork cache limits, tool paths, and last search on startup.
-- **In-app Settings panel (`SET` / `F2`)** for configuring skin, scale, audio buffer, crossfade, artwork cache stats/pruning, and custom `yt-dlp`/`ffmpeg` binary paths.
+- **In-app Settings panel (`SET` / `F2`)** for configuring skin, scale, audio buffer, crossfade, Discord Rich Presence, artwork cache stats/pruning, and custom `yt-dlp`/`ffmpeg` binary paths.
 - **Actionable dependency & error toasts** — if `yt-dlp` or `ffmpeg` is missing from `PATH`, the player still opens and lets you point to custom binary paths directly in Settings.
 - **Companion `ytmctl` CLI** for testing search, track metadata, playlists, radio, and artwork from the terminal.
 
@@ -175,7 +175,7 @@ go run ./cmd/ytm-wmp -autoplay=false -debug
 | `-autoplay` | `true` | Automatically queue YouTube Music Up Next radio tracks when the queue ends |
 | `-borderless` | `true` | Hide the OS title bar and drag the window by the skin's title bars; `false` also turns off `region.txt` outlines |
 | `-mpris` | `true` | Enable Linux MPRIS2 D-Bus media controls (`org.mpris.MediaPlayer2.ytm_wmp`) |
-| `-discord` | `false` | Show the playing track on your Discord profile (needs the Discord desktop app) |
+| `-discord` | `false` | Show the playing track on your Discord profile; overrides the Settings switch |
 | `-version` | `false` | Print version and exit |
 | `-debug` | `false` | Enable verbose debug logging |
 

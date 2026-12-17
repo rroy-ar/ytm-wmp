@@ -87,8 +87,10 @@ Implemented and covered by tests:
   / `Seeked` signals (`-mpris`, enabled by default, degrading gracefully when
   no session bus is available).
 - `internal/discord` mirrors the playing track to Discord Rich Presence through
-  the desktop client's local IPC socket (stdlib only, `-discord`, off by default
-  because it publishes listening activity). Like `internal/mpris` it only reads
+  the desktop client's local IPC socket (stdlib only, off by default because
+  it publishes listening activity). The Settings switch persists as `discord`
+  in `config.json` and calls the non-blocking `Presence.SetEnabled`; an explicit
+  `-discord` flag overrides it, like `-autoplay`. Like `internal/mpris` it only reads
   `Controller.Subscribe()`/`Snapshot()`. It sends on track, seek and play/pause
   changes at most every 4 s (Discord allows 5 updates per 20 s), keeps the old
   track while the next one resolves, clears the presence when playback is not
@@ -1142,7 +1144,7 @@ writes, schema migration.
   Settings has a 0-12 s crossfade that skips trailing
   silence (`audio/crossfade.go`).
 - **6F Discord Rich Presence (Complete):** `internal/discord`, wired into
-  `cmd/ytm-wmp` behind `-discord` (default `false`).
+  `cmd/ytm-wmp` behind a Settings switch and `-discord` (default off).
 
 Each chunk must have a visible/audible demo and not regress v1.
 
@@ -1307,8 +1309,9 @@ Benchmarked in `internal/audio` and `internal/ui` (`go test -bench=. -benchmem -
 
 Recent trail as of this update (newest first):
 
-- `01219c6` feat(cmd): wire Discord Rich Presence behind -discord
-- `dc21e39` feat(discord): add a Rich Presence client for the playing track
+- `ac46ba0` feat(ui): add a Discord Rich Presence switch to Settings
+- `f87f228` feat(cmd): wire Discord Rich Presence behind -discord
+- `8e820d7` feat(discord): add a Rich Presence client for the playing track
 - `43841bf` feat(designlint): enforce the documented design decisions
 - `4b0f19a` fix(skinview): never create a placeholder texture from Sprite
 - `c39667e` feat(winshape): shape the X11 window so cut-away areas click through

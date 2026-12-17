@@ -776,13 +776,14 @@ func (g *Game) drawPlaylistContent(screen *ebiten.Image, topY int, focused bool,
 	g.drawSprite(screen, skin.PlaylistBottomRightCorner, image.Pt(125, botY))
 
 	// Running time / status inside bottom-right LCD area.
-	drawTTFText(screen, g.textFace, summary, 134, botY+10, style.Normal)
+	drawBitmapString(screen, g.view, g.textFace, summary, image.Rect(132, botY+10, 222, botY+16), 0, style.Normal)
 
-	miniTime := formatClock(g.snap.Position)
-	if g.snap.State == playback.StateIdle {
-		miniTime = "--:--"
+	// pledit.bmp has the clock's colon painted in, so the digits must use the
+	// fixed text.bmp grid to land on either side of it.
+	if g.snap.State != playback.StateIdle {
+		miniTime := shadeClockText(g.snap.Position, g.snap.Duration, g.snap.State, false, false)
+		drawBitmapString(screen, g.view, g.textFace, miniTime, image.Rect(191, botY+23, 221, botY+29), 0, style.Current)
 	}
-	drawTTFText(screen, g.textFace, miniTime, 193, botY+22, style.Current)
 
 	// 4. Active popup menu above bottom buttons.
 	if g.plMenu != plMenuNone {

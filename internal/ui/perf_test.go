@@ -109,6 +109,38 @@ func TestDrawSkipsUnchangedFramesAndRedrawsOnStateChange(t *testing.T) {
 	}
 }
 
+func TestPlaylistClockRedrawsOnTheMainClockSecond(t *testing.T) {
+	s, err := skin.Open(filepath.Join("..", "..", "assets", "dev-skin"))
+	if err != nil {
+		t.Fatalf("Open(dev skin) = %v", err)
+	}
+	ctrl := newFakeController()
+	g := NewGame(context.Background(), s, ctrl, &fakeAudioLifecycle{})
+	defer g.Close()
+	var screen *ebiten.Image
+
+	redrawsAt := func(pos time.Duration) uint64 {
+		t.Helper()
+		ctrl.setSnapshot(playback.Snapshot{State: playback.StatePaused, Position: pos, Duration: time.Minute})
+		if err := g.Update(); err != nil {
+			t.Fatalf("Update = %v", err)
+		}
+		if screen == nil {
+			screen = ebiten.NewImage(WindowWidth, g.canvasHeight())
+		}
+		g.Draw(screen)
+		return g.plCache.redraws
+	}
+
+	start := redrawsAt(10 * time.Second)
+	if got := redrawsAt(10*time.Second + 900*time.Millisecond); got != start {
+		t.Fatalf("playlist redraws within one second = %d, want %d", got, start)
+	}
+	if got := redrawsAt(11 * time.Second); got != start+1 {
+		t.Fatalf("playlist redraws on the next second = %d, want %d", got, start+1)
+	}
+}
+
 func MainPlayBounds() struct{ X, Y int } {
 	return struct{ X, Y int }{X: 45, Y: 95}
 }

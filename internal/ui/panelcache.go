@@ -84,6 +84,7 @@ type uiDigest struct {
 	trackArtist     string
 	displaySec      int
 	posSec          int
+	plClockSec      int
 	durSec          int
 	volStep         int
 	balStep         int
@@ -331,7 +332,7 @@ func (g *Game) syncUIDigest(now time.Time) {
 	updateField(&d.visMode, g.visMode, &bits, dirtyMain)
 	updateField(&d.visImgReady, g.visImg != nil, &bits, dirtyMain)
 
-	var dispSec, posSec, seekStep int
+	var dispSec, posSec, plClockSec, seekStep int
 	var pauseBlink bool
 	if snap.State != playback.StateIdle {
 		display := snap.Position
@@ -343,6 +344,7 @@ func (g *Game) syncUIDigest(now time.Time) {
 		}
 		dispSec = int(math.Floor(display.Seconds()))
 		posSec = int(snap.Position.Round(time.Second).Seconds())
+		plClockSec = int(math.Floor(snap.Position.Seconds()))
 		if snap.State == playback.StatePaused {
 			pauseBlink = (g.tick/30)%2 == 1
 		}
@@ -355,7 +357,8 @@ func (g *Game) syncUIDigest(now time.Time) {
 		}
 	}
 	updateField(&d.displaySec, dispSec, &bits, dirtyMain)
-	updateField(&d.posSec, posSec, &bits, dirtyPL|dirtyBrowser)
+	updateField(&d.posSec, posSec, &bits, dirtyBrowser)
+	updateField(&d.plClockSec, plClockSec, &bits, dirtyPL)
 	updateField(&d.pauseBlink, pauseBlink, &bits, dirtyMain)
 	updateField(&d.seekPreviewStep, seekStep, &bits, dirtyMain)
 
